@@ -233,7 +233,7 @@ for (const mode of ['followup', 'steer', 'inject']) {
 	await deliverToAgent({ agent: spyAgent, mode, envelope: env({ from: 'ada' }), createUserMessage: helper });
 }
 eq('each policy mode maps to the matching agent method', calls.map((c) => c[0]), ['followup', 'steer', 'inject']);
-eq('the message is a plugin-sourced user message', calls[0][1].source, { kind: 'plugin', plugin: 'dsh-fleet-mesh', form: 'mesh-receive' });
+eq('the message is a plugin-sourced user message', calls[0][1].source, { kind: 'plugin:dsh-fleet-mesh', form: 'mesh-receive' });
 ok('the rendered text is what the agent actually receives', calls[0][1].content[0].text.includes('hello there'));
 ok('the prompt carries provenance and the reply expectation', renderPrompt(env({ from: 'ada' })).startsWith('[mesh from ada · id m-1 · action info · reply no]'));
 eq('a missing method is reported, not thrown', (await deliverToAgent({ agent: { id: 'x' }, mode: 'steer', envelope: env(), createUserMessage: helper })).code, 'no-method');

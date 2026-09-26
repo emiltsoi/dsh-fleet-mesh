@@ -162,7 +162,7 @@ eq('and reported delivered', good.json.delivered, true);
 eq('a wake-listed peer opening a new thread fires a turn', good.json.mode, 'followup');
 eq('the agent was handed exactly one message', delivered.length, 1);
 eq('through the method the policy chose', delivered[0][0], 'followup');
-eq('as a plugin-sourced message', delivered[0][1].source, { kind: 'plugin', plugin: 'dsh-fleet-mesh', form: 'mesh-receive' });
+eq('as a plugin-sourced message', delivered[0][1].source, { kind: 'plugin:dsh-fleet-mesh', form: 'mesh-receive' });
 eq('carrying the peer text', delivered[0][1].content[0].text.includes('hello from the fleet'), true);
 eq('and naming the sender', delivered[0][1].content[0].text.startsWith('[mesh from ada'), true);
 
@@ -225,9 +225,9 @@ for (let i = 0; i < 4; i += 1) {
 }
 const latched = await call('POST', '/mesh/receive', signedPost({ to: 'echo', id: 'rw-4' }));
 eq('after runawayLimit mesh turns the guard refuses', latched.json.code, 'runaway');
-// Our own injections carry source.kind 'plugin' — mesh traffic must never be able to
-// vouch for itself and clear the breaker.
-listeners.get('session/event')?.({ header: { agentPreset: 'echo' } }, { type: 'user/message', data: { source: { kind: 'plugin' } } });
+// Our own injections carry a non-`user` source kind (`plugin:dsh-fleet-mesh`) — mesh
+// traffic must never be able to vouch for itself and clear the breaker.
+listeners.get('session/event')?.({ header: { agentPreset: 'echo' } }, { type: 'user/message', data: { source: { kind: 'plugin:dsh-fleet-mesh' } } });
 eq('a plugin-sourced message cannot release it', (await call('POST', '/mesh/receive', signedPost({ to: 'echo', id: 'rw-5' }))).json.code, 'runaway');
 listeners.get('session/event')?.({ header: { agentPreset: 'echo' } }, { type: 'user/message', data: { source: { kind: 'user' } } });
 eq('but a real human message does', (await call('POST', '/mesh/receive', signedPost({ to: 'echo', id: 'rw-6' }))).json.delivered, true);
