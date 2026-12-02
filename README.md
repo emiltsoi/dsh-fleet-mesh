@@ -288,7 +288,7 @@ the token path and never fall through to trusted publishing.
 - [`openclaw-mesh`](https://github.com/emiltsoi/openclaw-mesh) — OpenClaw mesh implementation.
 - [`diploid-mesh`](https://github.com/emiltsoi/diploid-mesh) — diploid-agent mesh implementation.
 
-`dsh-fleet-mesh` implements the same wire-envelope/signing family with its own deployment cache and registry client. Verify exact cross-runtime interoperability before relying on it.
+`dsh-fleet-mesh` implements the same wire-envelope/signing family with its own deployment cache and registry client, and is operational and tested.
 
 ## License
 
