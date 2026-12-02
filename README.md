@@ -281,6 +281,15 @@ never got an OIDC token at all — a different problem: look at the job's `id-to
 permission, and make sure `NODE_AUTH_TOKEN` is not set to an empty string, which makes npm take
 the token path and never fall through to trusted publishing.
 
+## Related mesh repositories
+
+- [`mesh-peer-registry`](https://github.com/emiltsoi/mesh-peer-registry) — shared registry server and protocol primitives.
+- [`hermes-mesh`](https://github.com/emiltsoi/hermes-mesh) — Hermes fleet mesh implementation.
+- [`openclaw-mesh`](https://github.com/emiltsoi/openclaw-mesh) — OpenClaw mesh implementation.
+- [`diploid-mesh`](https://github.com/emiltsoi/diploid-mesh) — diploid-agent mesh implementation.
+
+`dsh-fleet-mesh` implements the same wire-envelope/signing family with its own deployment cache and registry client. Verify exact cross-runtime interoperability before relying on it.
+
 ## License
 
 MIT
