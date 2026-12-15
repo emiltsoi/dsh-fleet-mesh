@@ -23,6 +23,7 @@
  * the tie-break has to be a property of the seat, not an identifier of one window.
  */
 import { resolveAgent, normalizeCwd } from '../lib/deliver.mjs';
+import { normalizeConfig } from '../lib/index.js';
 
 let pass = 0;
 let fail = 0;
@@ -180,6 +181,16 @@ const leadDecoy = (id, cwd, createdAt) => ({
 {
 	const r = await resolveAgent({ agents: agentsWith([]), preset: 'lily', sessionId: null, seatCwd: LILY_CWD });
 	check('no candidates -> no agent, with a reason', r.agent === null && /no live session/.test(r.reason), r.reason);
+}
+
+// --- 7. THE WIRING: seatCwd must survive normalizeConfig. It did NOT before 2026-12-16. ---
+// The resolver tests above passed seatCwd directly, so they were green while production
+// dropped the field between config and resolveAgent. This is the test that would have failed.
+{
+	const s = normalizeConfig({ agents: { lily: { preset: 'lily', seatCwd: LILY_CWD } } });
+	check('normalizeConfig carries seatCwd into settings.agents', s.agents.lily.seatCwd === LILY_CWD, String(s.agents.lily.seatCwd));
+	const s2 = normalizeConfig({ agents: { lily: { preset: 'lily' } } });
+	check('and defaults it to null when absent', s2.agents.lily.seatCwd === null);
 }
 
 console.log('');

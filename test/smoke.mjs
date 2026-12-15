@@ -82,6 +82,9 @@ const settings = normalizeConfig({
 	fleetRoot: root,
 	// The plugin ships no subnets; the deployment names its own. A fixture here.
 	allow: ['192.168.0.0/23'],
+	// keep test traffic out of the live diagnostic ledgers
+	refusalLog: join(root, 'refusals.log'),
+	deliveryLog: join(root, 'deliveries.log'),
 	agents: {
 		lily: { preset: 'lily', wake: ['ada'] },
 		// A dedicated entry with the wake budget off, so the runaway guard can be driven

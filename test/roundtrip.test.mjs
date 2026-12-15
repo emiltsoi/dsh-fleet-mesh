@@ -157,6 +157,8 @@ const settings = normalizeConfig({
 	fleetRoot,
 	registryUrl,
 	cacheDir: join(fleetRoot, '..', 'cache'),
+	refusalLog: join(fleetRoot, '..', 'refusals.log'),
+	deliveryLog: join(fleetRoot, '..', 'deliveries.log'),
 	agents: { lily: { preset: 'lily', keyPath, url: receiveUrl, role: 'Fixture', description: 'A fixture agent' } },
 });
 receiveHandler = createMeshHandler(receiveCtx, settings);
