@@ -125,9 +125,55 @@ check('normalizeCwd leaves a plain posix path alone', normalizeCwd('/Users/emil/
 		sessionId: null,
 		seatCwd: LILY_CWD,
 	});
-	check('with NO seat match it still delivers (never drops)', r2.agent?.session?.header?.id === 'session-elsewhere-2');
-	check('but reports seatCwdMatched=false so the log can say so', r2.seatCwdMatched === false);
-	check('and reports ambiguity', r2.ambiguous === true);
+	// ⚠ CHANGED 2026-12-16. This used to assert "never drops": with no seat match it delivered to
+	// the newest session elsewhere. That behaviour put Zero's 12-16 reply into the dsh-lead session.
+	// A configured seatCwd is now a HARD filter: no seat match -> no agent, explicit reason.
+	check('with NO seat match it refuses instead of choosing a decoy', r2.agent === null, `chose ${r2.agent?.session?.header?.id}`);
+	check('and says why', /no live session with effective preset/.test(r2.reason ?? ''), r2.reason);
+	check('and reports seatCwdMatched=false', r2.seatCwdMatched === false);
+	check('and names the rivals it refused to pick', Array.isArray(r2.rivalIds) && r2.rivalIds.length === 2, JSON.stringify(r2.rivalIds));
+}
+
+// --- 5b. THE 2026-12-16 REGRESSION: a default-created session that was switched to standard ---
+// `agent-preset-registry: default: lily` means every fresh session is header-lily; the Lead sessions
+// switched to standard at seq 3. Filtering on the header counted them as Lily candidates.
+const leadDecoy = (id, cwd, createdAt) => ({
+	session: {
+		header: { id, agentPreset: 'lily', cwd, createdAt },
+		snapshotEvents: () => [
+			{ type: 'session' },
+			{ type: 'agent-preset/selected', data: { agentPreset: 'standard' } },
+		],
+	},
+});
+{
+	const lead = leadDecoy('session-08fffa57', 'C:\\work\\dsh', 1797191982977);
+	const lead2 = leadDecoy('session-74a7453b', 'C:\\work\\dsh', 1797086468669);
+	const r = await resolveAgent({
+		agents: agentsWith([lilySeat, lead, lead2]),
+		preset: 'lily',
+		sessionId: null,
+		seatCwd: LILY_CWD,
+	});
+	check('a header-lily session that selected standard is NOT a Lily candidate', r.agent?.session?.header?.id === 'session-6aede46b', `chose ${r.agent?.session?.header?.id}`);
+	check('and it is not even a rival', r.rivalIds.length === 0, JSON.stringify(r.rivalIds));
+	// even without seatCwd, the effective filter alone keeps the Lead out
+	const r2 = await resolveAgent({ agents: agentsWith([lilySeat, lead, lead2]), preset: 'lily', sessionId: null, seatCwd: null });
+	check('effective-preset filter alone excludes the Lead decoys', r2.agent?.session?.header?.id === 'session-6aede46b', `chose ${r2.agent?.session?.header?.id}`);
+	// my session not live -> refuse, do NOT pick the Lead
+	const r3 = await resolveAgent({ agents: agentsWith([lead, lead2]), preset: 'lily', sessionId: null, seatCwd: LILY_CWD });
+	check('when only Lead sessions are live, nothing is delivered and the reason says so', r3.agent === null && /no live session/.test(r3.reason ?? ''), r3.reason);
+}
+// --- 5c. a session created standard but later selected lily is the real Lily (if default flips) ---
+{
+	const switchedToLily = {
+		session: {
+			header: { id: 'session-created-standard', agentPreset: 'standard', cwd: LILY_CWD, createdAt: 1798000000000 },
+			snapshotEvents: () => [{ type: 'agent-preset/selected', data: { agentPreset: 'lily' } }],
+		},
+	};
+	const r = await resolveAgent({ agents: agentsWith([lilySeat, switchedToLily]), preset: 'lily', sessionId: null, seatCwd: LILY_CWD });
+	check('a session created standard that selected lily is found (effective, not creation)', r.agent?.session?.header?.id === 'session-created-standard', `chose ${r.agent?.session?.header?.id}`);
 }
 
 // --- 6. hardening: no live session at all must stay an explicit failure ---
