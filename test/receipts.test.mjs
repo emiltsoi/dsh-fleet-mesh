@@ -15,11 +15,12 @@ import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import {
 	RECEIPT_PROTOCOL, BLOCK_DEFAULT_MAX_AGE_S, isoAt, parseAt, parseReceiptLines, loadReceiptRows,
-	ReceiptStore, sessionsOf, validateReceiptQuery, answerReceipt, senderOfMessage,
+	ReceiptStore, sessionsOf, validateReceiptQuery, answerReceipt, senderOfMessage, entitlementFor,
 	isGenuineTerminator, blockDecision, predecessorView, blockRefusal,
 } from '../lib/receipts.mjs';
 import {
 	receiptUrlFrom, signReceiptQuery, verifyReceiptQuery, receiptQueryBody, classifyReceiptAnswer,
+	queryPredecessor, preSendCheck,
 } from '../lib/receipt-client.mjs';
 import { envelopeIdFromText, textOfContent, decodeSessionLog, scanPendingInboxIds } from '../lib/inbox-scan.mjs';
 
@@ -98,6 +99,36 @@ const tmp = mkdtempSync(join(tmpdir(), 'dsh-receipts-'));
 
 	const b2 = answer([], latestQ());
 	check('latest with no delivered row → absent, message_id null', b2.answer === 'absent' && b2.message_id === null, JSON.stringify(b2));
+}
+
+// ── 5b. absent is NOT returned while write failures are unconfirmed (A5.1 / A9 — cold-review CRITICAL) ──
+{
+	const fail = { count: 1, lastAt: T(30) };
+	const b = answerReceipt({ rows: [], failures: fail, query: msgQ('never-seen'), nowMs: T(100) }).body;
+	check('a no-row message query with receipt_write_failures > 0 → unknown, never absent', b.answer === 'unknown' && b.message_id === 'never-seen' && b.receipt_write_failures === 1, JSON.stringify(b));
+	check('that unknown omits the state fields', ['state', 'session', 'sessions', 'ambiguous', 'at', 'age_s', 'reply'].every((k) => !(k in b)));
+	const b2 = answerReceipt({ rows: [], failures: fail, query: latestQ(), nowMs: T(100) }).body;
+	check('latest with failures and no selectable row → unknown, message_id null', b2.answer === 'unknown' && b2.message_id === null && b2.receipt_write_failures === 1, JSON.stringify(b2));
+	const b3 = answerReceipt({ rows: [], failures: { count: 1, lastAt: null }, query: msgQ('x'), nowMs: T(100) }).body;
+	check('failures with no usable last_failure_at → unknown (cannot confirm)', b3.answer === 'unknown', JSON.stringify(b3));
+	const clean = answerReceipt({ rows: [], failures: { count: 0, lastAt: null }, query: msgQ('never-seen'), nowMs: T(100) }).body;
+	check('feature ON + ZERO failures + no row → absent (the only case absent is allowed)', clean.answer === 'absent', JSON.stringify(clean));
+}
+
+// ── 5c. message_id is per sender: two senders may reuse an id (A6.5 "arbitrary id") ───────────────
+{
+	const rows = [
+		mrow({ message_id: '1', sender: 'zero', state: 'delivered', at: at(T(0)), reply: 'yes' }),
+		mrow({ message_id: '1', sender: 'ada', state: 'delivered', at: at(T(10)), reply: 'no' }),
+		mrow({ message_id: '1', sender: 'zero', state: 'turn_completed', session: 's-zero', at: at(T(20)), reply: 'yes' }),
+	];
+	const z = answerReceipt({ rows, failures: { count: 0, lastAt: null }, query: msgQ('1', 'zero'), nowMs: T(100) }).body;
+	const a = answerReceipt({ rows, failures: { count: 0, lastAt: null }, query: msgQ('1', 'ada'), nowMs: T(100) }).body;
+	check('a reused message_id folds only the ASKER\'s own rows (zero)', z.answer === 'state' && z.state === 'turn_completed' && JSON.stringify(z.sessions) === JSON.stringify(['s-zero']) && z.reply === 'yes', JSON.stringify(z));
+	check('a reused message_id folds only the ASKER\'s own rows (ada)', a.answer === 'state' && a.state === 'delivered' && a.session === null && a.reply === 'no', JSON.stringify(a));
+	check('entitlementFor: the sender is ok', entitlementFor(rows, '1', 'zero') === 'ok' && entitlementFor(rows, '1', 'ada') === 'ok');
+	check('entitlementFor: a third peer is forbidden; an unknown id is none', entitlementFor(rows, '1', 'carol') === 'forbidden' && entitlementFor(rows, 'nope', 'carol') === 'none');
+	check('senderOfMessage returns a sender for the id', senderOfMessage(rows, '1') === 'zero');
 }
 
 // ── 6. latest: the most recent DELIVERED row in append order; DSNs excluded (A4, V10, V22) ────
@@ -339,22 +370,67 @@ const tmp = mkdtempSync(join(tmpdir(), 'dsh-receipts-'));
 	check('envelopeIdFromText is null for non-mesh text', envelopeIdFromText('hello world') === null);
 	check('textOfContent flattens blocks', textOfContent([{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }]) === 'ab');
 
-	// a fixture session log: E1 spliced and NOT taken (pending); E2 spliced then taken (not pending).
+	// a fixture session log in the REAL DSH sequence: E1 is spliced → claimed (a removal) → step/start
+	// (claim opened) → user/message → turn/end; E2 is spliced and left queued (never claimed).
 	const sessRoot = join(tmp, 'sessions');
 	const dir = join(sessRoot, '--C-work--', 'session-abc');
 	mkdirSync(dir, { recursive: true });
 	const recs = [
-		{ type: 'agent/inbox/spliced', data: { target: 'next-turn', inserted: [{ role: 'user', id: 'um-1', content: [{ type: 'text', text: '[mesh from ada · id E1 · action info · reply no]\nfirst' }] }] } },
-		{ type: 'agent/inbox/spliced', data: { target: 'next-turn', inserted: [{ role: 'user', id: 'um-2', content: [{ type: 'text', text: '[mesh from ada · id E2 · action info · reply no]\nsecond' }] }] } },
-		{ type: 'user/message', data: { role: 'user', id: 'um-2', content: [{ type: 'text', text: '[mesh from ada · id E2 · action info · reply no]\nsecond' }] } },
+		{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [{ role: 'user', id: 'um-1', content: [{ type: 'text', text: '[mesh from ada · id E1 · action info · reply no]\nfirst' }] }] } },
+		{ type: 'turn/start', data: { turn: 1 } },
+		{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] } },
+		{ type: 'step/start', data: { turn: 1, step: 1 } },
+		{ type: 'user/message', data: { role: 'user', id: 'um-1', content: [{ type: 'text', text: '[mesh from ada · id E1 · action info · reply no]\nfirst' }] } },
+		{ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+		{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [{ role: 'user', id: 'um-2', content: [{ type: 'text', text: '[mesh from ada · id E2 · action info · reply no]\nsecond' }] }] } },
 	];
 	const log = recs.map((r) => JSON.stringify(r)).join('\n') + '\n';
 	writeFileSync(join(dir, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(log, 'utf8')));
 	check('decodeSessionLog round-trips a zstd frame', decodeSessionLog(readFileSync(join(dir, 'session.v4.jsonl.zstd'))).includes('E1'));
 	const pending = scanPendingInboxIds(sessRoot);
-	check('pending set: an inserted-but-never-taken message is pending', pending.has('E1'), JSON.stringify([...pending]));
-	check('pending set: an inserted-then-taken message is NOT pending', !pending.has('E2'), JSON.stringify([...pending]));
+	check('pending set: a claimed + opened + taken message is NOT pending', !pending.has('E1'), JSON.stringify([...pending]));
+	check('pending set: a spliced-but-never-claimed (still queued) message IS pending', pending.has('E2'), JSON.stringify([...pending]));
 	check('a missing sessions root gives an empty set, never a throw', scanPendingInboxIds(join(tmp, 'no-such-root')).size === 0);
+}
+
+// ── 19. the sender client: classification + preSendCheck (A6.3 / A7 / A8) ──────────────────────
+{
+	const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+	const seen = [];
+	const mkFetch = (status, body) => async (url, init) => {
+		seen.push({ url, init });
+		return { status, json: async () => body };
+	};
+	const base = { peerUrl: 'http://peer.example:1234/mesh/receive', targetAgent: 'bob', asker: 'alice', privateKey };
+	const q = (status, body) => queryPredecessor({ ...base, fetchImpl: mkFetch(status, body) });
+	const stateBody = { answer: 'state', protocol: 'receipt/1', message_id: 'm-0', target_agent: 'bob', state: 'turn_started', session: 's1', sessions: ['s1'], ambiguous: false, age_s: 41, reply: 'yes', receipt_write_failures: 0, at: isoAt(T0) };
+	check('queryPredecessor: 200 state body passes through', (await q(200, stateBody)).answer === 'state');
+	check('queryPredecessor: 200 with an unrecognised protocol → unknown (V18)', (await q(200, { ...stateBody, protocol: 'receipt/2' })).answer === 'unknown');
+	check('queryPredecessor: 404 → unknown', (await q(404, null)).answer === 'unknown');
+	check('queryPredecessor: 429 → unknown', (await q(429, null)).answer === 'unknown');
+	check('queryPredecessor: 500 → unknown', (await q(500, null)).answer === 'unknown');
+	for (const st of [400, 401, 403]) {
+		const r = await q(st, null);
+		check(`queryPredecessor: ${st} → unknown + alert flag`, r.answer === 'unknown' && r.alert === true, JSON.stringify(r));
+	}
+	const boom = await queryPredecessor({ ...base, fetchImpl: async () => { throw new Error('ECONNREFUSED'); } });
+	check('queryPredecessor: a transport failure → unknown', boom.answer === 'unknown');
+	check('queryPredecessor: it derived the receipt URL from the webhook URL (§A6.2)', seen[0].url === 'http://peer.example:1234/mesh/receipt', seen[0].url);
+	check('queryPredecessor: POST with the compact latest body', seen[0].init.method === 'POST' && seen[0].init.body === '{"latest":true,"target_agent":"bob"}', seen[0].init.body);
+	const h = seen[0].init.headers;
+	check('queryPredecessor: headers carry From/Timestamp/Signature', h['X-Mesh-From'] === 'alice' && /^\d+$/.test(h['X-Mesh-Timestamp']) && typeof h['X-Mesh-Signature'] === 'string');
+	check('queryPredecessor: the signature verifies over the receipt signing input with our public key', verifyReceiptQuery(publicKey.export({ type: 'spki', format: 'pem' }), h['X-Mesh-Timestamp'], 'alice', seen[0].init.body, h['X-Mesh-Signature']) === true);
+
+	const checkBlock = await preSendCheck({ ...base, outgoing: { action: 'do', reply: 'yes', ref: null }, fetchImpl: mkFetch(200, stateBody) });
+	check('preSendCheck: reply=yes + turn_started + age 41 → blocked, refusal named', checkBlock.allowed === false && checkBlock.refusal.error === 'predecessor_unprocessed' && checkBlock.refusal.retry_after_s === 859 && checkBlock.refusal.nothing_sent === true && checkBlock.refusal.message_id === 'm-0', JSON.stringify(checkBlock.refusal));
+	check('preSendCheck: refusal carries target_agent and the state/session/age', checkBlock.refusal.target_agent === 'bob' && checkBlock.refusal.state === 'turn_started' && checkBlock.refusal.session === 's1' && checkBlock.refusal.age_s === 41);
+	check('preSendCheck: a bypass-looking extra arg changes nothing (no bypass exists)', (await preSendCheck({ ...base, outgoing: { action: 'do', reply: 'yes', ref: null }, force: true, bypass: true, fetchImpl: mkFetch(200, stateBody) })).allowed === false);
+	const checkTerm = await preSendCheck({ ...base, outgoing: { action: 'info', reply: 'end', ref: 'm-0' }, fetchImpl: mkFetch(200, stateBody) });
+	check('preSendCheck: a genuine terminator (info/end/ref) passes → predecessor view without reply', checkTerm.allowed === true && checkTerm.predecessor.message_id === 'm-0' && checkTerm.predecessor.state === 'turn_started' && !('reply' in checkTerm.predecessor), JSON.stringify(checkTerm.predecessor));
+	const checkUnk = await preSendCheck({ ...base, outgoing: { action: 'do', reply: 'yes', ref: null }, fetchImpl: mkFetch(404, null) });
+	check('preSendCheck: unknown passes; predecessor view nulls + ambiguous false, target_agent still named', checkUnk.allowed === true && checkUnk.predecessor.message_id === null && checkUnk.predecessor.session === null && checkUnk.predecessor.age_s === null && checkUnk.predecessor.ambiguous === false && checkUnk.predecessor.target_agent === 'bob', JSON.stringify(checkUnk.predecessor));
+	const checkAge = await preSendCheck({ ...base, outgoing: { action: 'do', reply: 'yes', ref: null }, fetchImpl: mkFetch(200, { ...stateBody, age_s: 900 }) });
+	check('preSendCheck: age_s == T → allowed (block decayed)', checkAge.allowed === true && checkAge.predecessor.age_s === 900);
 }
 
 rmSync(tmp, { recursive: true, force: true });
