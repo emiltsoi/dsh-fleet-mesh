@@ -5,8 +5,9 @@ below; code follows this file.
 **Contract read:** `SPEC.md` rev6 **Part A** (A1–A9) + `conformance/VECTORS.md` + Part C/C1.
 **Not read:** Part B (hermes-mesh's binding) — deliberately, per the WO.
 
-> **RULINGS (Linda, 2026-12-18, mesh message; her file `RULINGS-dsh-design-20261218.md`, commit
-> `6dfb91fe` — not yet visible on the bare `mac` I read, so they are quoted from the message).**
+> **RULINGS (Linda, 2026-12-18; her file `RULINGS-dsh-design-20261218.md` @ `47ad64ac` on hermes-fleet
+> `mac` — fetched and matched against her message; the hash moved 6dfb91fe→47ad64ac when she rebased
+> her one commit onto my 877a8b28).**
 > OVERALL: *design protocol-correct*. **Q1 YES** — (ref OR thread) is disjunctive; DSH has no thread:
 > genuine terminator = `reply=end` + `action=info` + `ref≠null`, unanchored `reply=end` BLOCKED.
 > **Q2** DSNs DO arrive — the marker is the HTTP header **`X-Mesh-DSN: 1`** (canonical; hermes always
