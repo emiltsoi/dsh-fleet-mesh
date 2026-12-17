@@ -85,6 +85,9 @@ const settings = normalizeConfig({
 	// keep test traffic out of the live diagnostic ledgers
 	refusalLog: join(root, 'refusals.log'),
 	deliveryLog: join(root, 'deliveries.log'),
+	receiptsFile: join(root, 'receipts.jsonl'),
+	receiptFailuresFile: join(root, 'receipts-failures.json'),
+	sessionRoot: join(root, 'sessions'),
 	agents: {
 		lily: { preset: 'lily', wake: ['ada'] },
 		// A dedicated entry with the wake budget off, so the runaway guard can be driven

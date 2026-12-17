@@ -159,6 +159,9 @@ const settings = normalizeConfig({
 	cacheDir: join(fleetRoot, '..', 'cache'),
 	refusalLog: join(fleetRoot, '..', 'refusals.log'),
 	deliveryLog: join(fleetRoot, '..', 'deliveries.log'),
+	receiptsFile: join(fleetRoot, '..', 'receipts.jsonl'),
+	receiptFailuresFile: join(fleetRoot, '..', 'receipts-failures.json'),
+	sessionRoot: join(fleetRoot, '..', 'sessions'),
 	agents: { lily: { preset: 'lily', keyPath, url: receiveUrl, role: 'Fixture', description: 'A fixture agent' } },
 });
 receiveHandler = createMeshHandler(receiveCtx, settings);
