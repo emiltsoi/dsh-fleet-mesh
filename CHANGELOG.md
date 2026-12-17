@@ -3,6 +3,17 @@
 All notable changes to `dsh-fleet-mesh`. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [0.3.3] — 2026-12-18
+
+### Fixed
+
+- **Node floor corrected.** The receipt inbox replay uses `node:zlib` zstd, which does not exist in
+  Node 20 — `lib/inbox-scan.mjs` fails to import there. `engines.node` is now `>=22.15`, the CI matrix
+  is Node 22 and 24 (was 20/22/24), and the README says so. 0.3.0–0.3.2 shipped an `engines` range that
+  still claimed Node 20; the code was unchanged.
+- CI now runs all eleven suites (cap, seat-routing and the four receipt suites were missing from the
+  workflow before 0.3.2's release commit).
+
 ## [0.3.2] — 2026-12-18
 
 Second cold-review pass over the receipt/1 build (0.3.1).

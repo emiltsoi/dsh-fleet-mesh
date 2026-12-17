@@ -12,8 +12,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 20 is the oldest supported line; 24 is what the harness ships with.
-        node-version: ['20', '22', '24']
+        # 22.15 is the oldest line with node:zlib zstd (the receipt inbox replay needs it);
+        # 24 is what the harness ships with. Node 20 cannot load lib/inbox-scan.mjs.
+        node-version: ['22', '24']
     steps:
       # v7 rather than v4: v4's own runtime targets Node 20, which runners now deprecate.
       - uses: actions/checkout@v7
