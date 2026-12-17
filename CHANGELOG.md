@@ -3,6 +3,22 @@
 All notable changes to `dsh-fleet-mesh`. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [0.3.4] — 2026-12-18
+
+### Fixed
+
+- **The per-turn mesh cap never reset.** `beginTurn` (policy.mjs) existed and was unit-tested since 0.1.0
+  but was never called from `index.js`, so `injectedThisTurn` only rose and `maxInjectedPerTurn: 3` acted
+  as a per-PROCESS lifetime cap until restart. Measured live 2026-12-18: after the 06:00 restart, two
+  self-sends + Linda's gate message filled it to 3, and every later inject/steer was refused `cap` —
+  three of Linda's messages (`8247bb5a`, `d951d248`, `c4367458`) hit it. `turn/start` and `turn/end` now
+  call `beginTurn` in the session/event listener. Regression: `receipts-inbox.test.mjs` S11 (fill → 4th
+  refused `cap` → turn/end resets → accepted → fills again → turn/start resets → accepted).
+- **`delivered` audit record carries `code` + `reason`.** `lastAudit` (health `agents[].delivered`) had
+  only `{at,from,id,mode,action}` — `mode:"refuse"` was not actionable. It now includes the guard code
+  (e.g. `cap`, `runaway`, `duplicate`) and the sentence (`"more than 3 mesh items this turn"`); the 429
+  refusal body also carries `reason`. `recordDelivery` takes optional `code`/`reason`.
+
 ## [0.3.3] — 2026-12-18
 
 ### Fixed

@@ -109,6 +109,24 @@ s3 = recordDelivery(s3, { envelope: landed, mode: d3.mode, now });
 const dup = decideDelivery({ policy, envelope: landed, state: s3, now: now + 500 });
 check('a landed message dedupes to duplicate', dup.mode === 'refuse' && dup.code === 'duplicate', JSON.stringify(dup));
 
+// ---- 6. the audit record carries the guard code/reason: health.delivered must be actionable ----
+let s4 = initialState(now);
+for (let i = 1; i <= 3; i += 1) {
+	const e = env(`audit-fill-${i}`);
+	const d = decideDelivery({ policy, envelope: e, state: s4, now });
+	s4 = recordDelivery(s4, { envelope: e, mode: d.mode, now, reason: d.reason });
+}
+const auditEnv = env('audit-victim');
+const auditDecision = decideDelivery({ policy, envelope: auditEnv, state: s4, now });
+s4 = recordDelivery(s4, { envelope: auditEnv, mode: auditDecision.mode, now, code: auditDecision.code, reason: auditDecision.reason });
+check('lastAudit carries the refusal code and reason', s4.lastAudit.code === 'cap' && s4.lastAudit.reason === 'more than 3 mesh items this turn', JSON.stringify(s4.lastAudit));
+const passState = initialState(now);
+const passEnv = env('audit-pass');
+const passDecision = decideDelivery({ policy, envelope: passEnv, state: passState, now });
+const passAfter = recordDelivery(passState, { envelope: passEnv, mode: passDecision.mode, now, reason: passDecision.reason });
+check('lastAudit on a pass has code null and the decision reason', passAfter.lastAudit.code === null && typeof passAfter.lastAudit.reason === 'string', JSON.stringify(passAfter.lastAudit));
+check('a refusal with no explicit code keeps lastAudit.code null (default)', recordDelivery(initialState(now), { envelope: env('bare-refuse'), mode: 'refuse', now }).lastAudit.code === null);
+
 console.log('');
 console.log(`  ${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

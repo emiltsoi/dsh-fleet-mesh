@@ -65,7 +65,7 @@ const agent = {
 const agents = { list: () => [agent], get: (id) => (id === agent.id ? agent : null) };
 let listeners = new Map();
 const ctx = { logger: { info() {}, warn() {}, debug() {} }, effect: (fn) => fn(), agents, on: (name, fn) => { listeners.set(name, fn); return () => listeners.delete(name); } };
-const emit = (ev) => listeners.get('session/event')({ header: { id: sessionId } }, ev);
+const emit = (ev) => listeners.get('session/event')({ header: { id: sessionId, agentPreset: 'lily' } }, ev);
 
 const baseCfg = {
 	fleetRoot: root,
@@ -350,6 +350,37 @@ const lastMsg = () => delivered[delivered.length - 1];
 	onDeliver = null;
 	check('S10c: the pre-restart queued OLD (claimed head, dropped before take) → turn_aborted', JSON.stringify(statesOf('b3-old')) === JSON.stringify(['delivered', 'turn_aborted']), JSON.stringify(statesOf('b3-old')));
 	check('S10c: NEW (still queued behind OLD) is NOT aborted — the old false-abort bug is gone', JSON.stringify(statesOf('b3-new')) === JSON.stringify(['delivered']), JSON.stringify(statesOf('b3-new')));
+}
+
+// ── S11: the per-turn cap resets at the turn boundary (beginTurn was never wired before 0.3.4) ───────
+{
+	const capCfg = normalizeConfig({
+		...baseCfg,
+		receiptsFile: join(root, 'receipts-cap.jsonl'),
+		receiptFailuresFile: join(root, 'receipts-cap-failures.json'),
+		agents: { lily: { preset: 'lily', runawayLimit: 1000, maxInjectedPerTurn: 3, wakeBudgetMs: 0 } },
+	});
+	handler = createMeshHandler(ctx, capCfg);
+	const saveOnDeliver = onDeliver;
+	onDeliver = () => {}; // accepted deliveries only reach the receipt row; no inbox events needed here
+	const send = async (id) => {
+		const r = await call(handler, 'POST', '/mesh/receive', signedReceive(id, 'do', 'no'));
+		return r.code + (r.json?.code ? '/' + r.json.code : '');
+	};
+	const codes = [];
+	for (let i = 1; i <= 4; i += 1) codes.push(await send('cap-' + i));
+	check('S11: 3 mesh items fill the per-turn cap; the 4th is refused code cap (429)', JSON.stringify(codes) === JSON.stringify(['200', '200', '200', '429/cap']), JSON.stringify(codes));
+	emit({ type: 'turn/end', data: { turn: 7, reason: { kind: 'completed' } } });
+	const afterEnd = await send('cap-5');
+	check('S11: turn/end resets the per-turn cap — the next send is accepted (was the live 2026-12-18 bug)', afterEnd === '200', afterEnd);
+	await send('cap-6');
+	await send('cap-7');
+	const cappedAgain = await send('cap-8');
+	check('S11: a full turn is capped again at 3', cappedAgain === '429/cap', cappedAgain);
+	emit({ type: 'turn/start', data: { turn: 8 } });
+	const afterStart = await send('cap-9');
+	check('S11: turn/start resets the per-turn cap too — the next send is accepted', afterStart === '200', afterStart);
+	onDeliver = saveOnDeliver;
 }
 
 rmSync(root, { recursive: true, force: true });
