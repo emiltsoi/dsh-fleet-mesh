@@ -85,7 +85,7 @@ function call(handler, method, path, { headers = {}, body = Buffer.alloc(0) } = 
 		const res = {
 			statusCode: 0, headersSent: false,
 			writeHead(code) { this.statusCode = code; this.headersSent = true; },
-			end(chunk) { const text = chunk ? String(chunk) : ''; resolve({ code: this.statusCode, json: text ? JSON.parse(text) : null }); },
+			end(chunk) { const text = chunk ? String(chunk) : ''; if (process.env.RECEIPT_CONFORMANCE_PRINT) console.log('OBSERVED ' + method + ' ' + path + ' -> ' + this.statusCode + ' ' + text); resolve({ code: this.statusCode, json: text ? JSON.parse(text) : null }); },
 			destroy() { resolve({ code: this.statusCode, json: null }); },
 		};
 		handler(req, res);

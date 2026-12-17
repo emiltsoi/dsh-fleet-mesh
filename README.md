@@ -22,7 +22,7 @@ Sender: mesh_send(agent="ada", message="Review this plan", action="do", reply="y
 
 ## Status
 
-**Both halves are complete and tested** — 518 assertions across eleven suites (Node 20, 22 and 24 in CI).
+**Both halves are complete and tested** — 518 assertions across eleven suites (Node 22 and 24 in CI).
 
 *Receiving:* signature verification, the delivery matrix, the wake list, the replay window,
 per-envelope dedupe, and the runaway breaker.
@@ -241,7 +241,8 @@ handler on a loopback port, a real identity store in a temp directory, and a stu
 through it. Nothing is mocked at the boundary that matters.
 
 No dependencies to install: this plugin uses `node:` builtins only, and CI runs the suites on
-Node 20, 22 and 24 with no install step.
+Node 22 and 24 with no install step. **Node ≥ 22.15** is required: the receipt inbox replay uses
+`node:zlib` zstd, which does not exist in Node 20.
 
 To test against a real identity store, point `DSH_MESH_LIVE_STORE` at a directory of
 `<name>/identity.yaml` entries. It is **opt-in** on purpose: a published plugin's tests must
@@ -310,7 +311,7 @@ gh release create vX.Y.Z --title "vX.Y.Z — …" --notes-file <notes>
 ```
 
 The `publish.yml` workflow runs all eleven suites and then `npm publish --provenance`. `npm test`
-runs the same suites locally; CI runs them on Node 20, 22 and 24.
+runs the same suites locally; CI runs them on Node 22 and 24.
 
 ## Troubleshooting
 
