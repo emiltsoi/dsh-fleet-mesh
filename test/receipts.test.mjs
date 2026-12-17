@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import {
-	RECEIPT_PROTOCOL, BLOCK_DEFAULT_MAX_AGE_S, isoAt, parseAt, parseReceiptLines, loadReceiptRows,
+	RECEIPT_PROTOCOL, BLOCK_DEFAULT_MAX_AGE_S, isoAt, parseAt, parseReceiptLines, loadReceiptRows, resolveMaxAgeS,
 	ReceiptStore, sessionsOf, validateReceiptQuery, answerReceipt, senderOfMessage, entitlementFor,
 	isGenuineTerminator, blockDecision, predecessorView, blockRefusal,
 } from '../lib/receipts.mjs';
@@ -344,6 +344,13 @@ const tmp = mkdtempSync(join(tmpdir(), 'dsh-receipts-'));
 	check('isGenuineTerminator: no ref → false', isGenuineTerminator({ reply: 'end', action: 'info', ref: null }) === false);
 	check('T below the minimum (60) falls back to the default, not a smaller block', block(out({}), { ...yesPred, age_s: 61 }, 5) === true);
 	check('custom T=120: age 100 blocked, age 120 allowed', block(out({}), { ...yesPred, age_s: 100 }, 120) === true && block(out({}), { ...yesPred, age_s: 120 }, 120) === false);
+}
+
+// ── 16b. T below the hard minimum is rejected at load → the default 900 ───────────────────────
+{
+	check('resolveMaxAgeS: 30 (below the 60 s minimum) → the default 900, never a smaller block', resolveMaxAgeS(30) === 900);
+	check('resolveMaxAgeS: undefined / NaN → 900', resolveMaxAgeS(undefined) === 900 && resolveMaxAgeS(NaN) === 900);
+	check('resolveMaxAgeS: 60 and 120 and 900 pass through', resolveMaxAgeS(60) === 60 && resolveMaxAgeS(120) === 120 && resolveMaxAgeS(900) === 900);
 }
 
 // ── 17. predecessor view (A7) + refusal (A8.1) ───────────────────────────────────────────────

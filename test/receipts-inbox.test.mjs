@@ -242,6 +242,7 @@ const lastMsg = () => delivered[delivered.length - 1];
 	const ctx2 = { logger: { info() {}, warn() {}, debug() {} }, effect: (fn) => fn(), agents, on: (name, fn) => { listeners2.set(name, fn); return () => listeners2.delete(name); } };
 	const h2 = createMeshHandler(ctx2, settings);
 	listeners = listeners2;
+	handler = h2; // keep the delivery handler and the event listener on the same instance
 	check('S7: connect leaves the durable-inbox-backed delivered row DELIVERED', JSON.stringify(statesOf('restart-1')) === JSON.stringify(['delivered']), JSON.stringify(statesOf('restart-1')));
 	// the rebuilt runtime sees the take after the restart
 	emit({ type: 'turn/start', data: { turn: 8 } });
@@ -274,6 +275,81 @@ const lastMsg = () => delivered[delivered.length - 1];
 	check('S8: the loopback clear succeeds and reports 0 failures', ok.code === 200 && ok.json.status === 'ok' && ok.json.receipt_write_failures === 0, JSON.stringify(ok.json));
 	const q3 = await call(h3, 'POST', '/mesh/receipt', signedReceipt('zero', { message_id: 'anything-at-all', target_agent: 'lily' }));
 	check('S8: after the clear (zero failures) the same no-row query is absent again', q3.json.answer === 'absent' && q3.json.receipt_write_failures === 0, JSON.stringify(q3.json));
+}
+
+// ── S9: step/start opened the claim, then the turn ended BEFORE any user/message ────────────────
+{
+	const script = (turn, reason) => (m) => {
+		insertTurn(m);
+		emit({ type: 'turn/start', data: { turn } });
+		claimTurn(m);
+		emit({ type: 'step/start', data: { turn, step: 1 } });
+		// NO user/message: aborted / filtered between step/start and the take (prepareRequest window)
+		emit({ type: 'turn/end', data: { turn, reason } });
+	};
+	onDeliver = script(9, { kind: 'aborted', reason: { kind: 'user' } });
+	await call(handler, 'POST', '/mesh/receive', signedReceive('step-abort', 'do', 'yes'));
+	check('S9: claimed → step/start → turn ends aborted before user/message → turn_aborted (not stuck delivered)', JSON.stringify(statesOf('step-abort')) === JSON.stringify(['delivered', 'turn_aborted']), JSON.stringify(statesOf('step-abort')));
+	onDeliver = script(10, { kind: 'completed' });
+	await call(handler, 'POST', '/mesh/receive', signedReceive('step-filtered', 'do', 'yes'));
+	onDeliver = null;
+	check('S9b: even a completed turn that never took the opened claim → turn_aborted', JSON.stringify(statesOf('step-filtered')) === JSON.stringify(['delivered', 'turn_aborted']), JSON.stringify(statesOf('step-filtered')));
+}
+
+// ── S10: restart — the scanned state is keyed by the REAL session id (header record) ───────────
+{
+	const sdir = join(root, 'sessions', '--C-work--', sessionId);
+	const writeLog = (records) => {
+		mkdirSync(sdir, { recursive: true });
+		const lines = [{ type: 'session', version: 4, id: sessionId }, ...records].map((r) => JSON.stringify(r)).join('\n') + '\n';
+		writeFileSync(join(sdir, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(lines, 'utf8')));
+	};
+	const appendReceipt = (row) => writeFileSync(settings.receiptsFile, JSON.stringify(row) + '\n', { flag: 'a' });
+	const freshHandler = () => {
+		const ls = new Map();
+		const c = { logger: { info() {}, warn() {}, debug() {} }, effect: (fn) => fn(), agents, on: (name, fn) => { ls.set(name, fn); return () => ls.delete(name); } };
+		listeners = ls;
+		return createMeshHandler(c, settings);
+	};
+
+	// S10a: a queued message held across a restart — a post-restart cancel is seen (mirror keyed right)
+	writeLog([{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [{ role: 'user', id: 'um-b1', content: [{ type: 'text', text: '[mesh from zero · id b1-queued · action info · reply no]\nheld' }] }] } }]);
+	appendReceipt({ message_id: 'b1-queued', target_agent: 'lily', session: null, state: 'delivered', at: isoAt(new Date()), sender: 'zero', ref: null, reply: 'no', kind: 'message' });
+	handler = freshHandler();
+	check('S10a: connect keeps the queued b1-queued delivered', JSON.stringify(statesOf('b1-queued')) === JSON.stringify(['delivered']), JSON.stringify(statesOf('b1-queued')));
+	splice({ target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' });
+	check('S10a: after restart the runtime mirror knew the pre-restart queue → cancel ⇒ turn_aborted', JSON.stringify(statesOf('b1-queued')) === JSON.stringify(['delivered', 'turn_aborted']), JSON.stringify(statesOf('b1-queued')));
+
+	// S10b: active turn across a restart — lastTurn rebuilt; take completes without a new turn/start
+	writeLog([
+		{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [{ role: 'user', id: 'um-b2', content: [{ type: 'text', text: '[mesh from zero · id b2-active · action info · reply no]\nin the active turn' }] }] } },
+		{ type: 'turn/start', data: { turn: 20 } },
+	]);
+	appendReceipt({ message_id: 'b2-active', target_agent: 'lily', session: null, state: 'delivered', at: isoAt(new Date()), sender: 'zero', ref: null, reply: 'no', kind: 'message' });
+	handler = freshHandler();
+	check('S10b: the queued b2-active stays delivered at connect', JSON.stringify(statesOf('b2-active')) === JSON.stringify(['delivered']), JSON.stringify(statesOf('b2-active')));
+	const b2content = [{ type: 'text', text: '[mesh from zero · id b2-active · action info · reply no]\nin the active turn' }];
+	emit({ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] } });
+	emit({ type: 'step/start', data: { turn: 20, step: 1 } });
+	emit({ type: 'user/message', data: { role: 'user', id: 'um-b2', content: b2content, source: { kind: 'plugin:dsh-fleet-mesh' } } });
+	emit({ type: 'turn/end', data: { turn: 20, reason: { kind: 'completed' } } });
+	check('S10b: active-turn take after restart (no new turn/start) → delivered → turn_started → turn_completed', JSON.stringify(statesOf('b2-active')) === JSON.stringify(['delivered', 'turn_started', 'turn_completed']), JSON.stringify(statesOf('b2-active')));
+
+	// S10c: OLD queued before restart; NEW delivered behind it; head claimed; turn ends before take.
+	writeLog([{ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [{ role: 'user', id: 'um-old', content: [{ type: 'text', text: '[mesh from zero · id b3-old · action info · reply no]\nold' }] }] } }]);
+	appendReceipt({ message_id: 'b3-old', target_agent: 'lily', session: null, state: 'delivered', at: isoAt(new Date()), sender: 'zero', ref: null, reply: 'no', kind: 'message' });
+	handler = freshHandler();
+	onDeliver = (m) => {
+		splice({ target: 'next-turn', start: 1, inserted: [{ role: 'user', id: m.id, content: m.content }] });
+		emit({ type: 'turn/start', data: { turn: 21 } });
+		splice({ target: 'next-turn', start: 0, removedCount: 1, inserted: [] }); // claims the HEAD = OLD
+		emit({ type: 'step/start', data: { turn: 21, step: 1 } });
+		emit({ type: 'turn/end', data: { turn: 21, reason: { kind: 'blocked' } } });
+	};
+	await call(handler, 'POST', '/mesh/receive', signedReceive('b3-new', 'do', 'yes'));
+	onDeliver = null;
+	check('S10c: the pre-restart queued OLD (claimed head, dropped before take) → turn_aborted', JSON.stringify(statesOf('b3-old')) === JSON.stringify(['delivered', 'turn_aborted']), JSON.stringify(statesOf('b3-old')));
+	check('S10c: NEW (still queued behind OLD) is NOT aborted — the old false-abort bug is gone', JSON.stringify(statesOf('b3-new')) === JSON.stringify(['delivered']), JSON.stringify(statesOf('b3-new')));
 }
 
 rmSync(root, { recursive: true, force: true });
