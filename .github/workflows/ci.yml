@@ -45,5 +45,25 @@ jobs:
       - name: Round trip — the tools talking to this plugin's own listener
         run: node test/roundtrip.test.mjs
 
+      - name: The per-turn injection cap and the runaway breaker
+        run: node test/cap.test.mjs
+
+      - name: Effective-preset + seatCwd addressing
+        run: node test/seat-routing.test.mjs
+
+      # receipt/1 — the delivery receipt protocol (WO-20261216-4): store/fold/answer/block, the
+      # wire flow, the conformance vectors, and the DSH inbox projection.
+      - name: receipt/1 — store, answer, block
+        run: node test/receipts.test.mjs
+
+      - name: receipt/1 — signed flow over the real handler
+        run: node test/receipts-flow.test.mjs
+
+      - name: receipt/1 — conformance vectors
+        run: node test/receipt-vectors.test.mjs
+
+      - name: receipt/1 — the DSH inbox projection + restart
+        run: node test/receipts-inbox.test.mjs
+
       # The suites read a real identity store only when DSH_MESH_LIVE_STORE is set, so
       # they pass on a machine that has never seen a mesh.

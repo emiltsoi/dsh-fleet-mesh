@@ -22,13 +22,17 @@ Sender: mesh_send(agent="ada", message="Review this plan", action="do", reply="y
 
 ## Status
 
-**Both halves are complete and tested** — 170 assertions across four suites.
+**Both halves are complete and tested** — 518 assertions across eleven suites (Node 20, 22 and 24 in CI).
 
 *Receiving:* signature verification, the delivery matrix, the wake list, the replay window,
 per-envelope dedupe, and the runaway breaker.
 
 *Sending:* the five tools below, built on the same tested libraries — envelope signing, the
 delivery retry budget, the peer directory, and a registry client.
+
+*Delivery receipts (`receipt/1`):* an append-only receipt ledger, a signed `POST /mesh/receipt`
+query endpoint, and the sender-side block on an unprocessed `reply=yes` predecessor — see
+[Delivery receipts](#delivery-receipts--receipt1).
 
 ## Tools
 
@@ -53,6 +57,8 @@ There is no queue behind it — see below.
 - **No `session.cancel`.** Interrupting an agent's work is a human's call, never a peer's.
 - **No thread ledger yet.** Terminal replies pass through; a ledger waits until a thread
   actually needs closing.
+- **No read state.** `receipt/1` records delivered, turn_started, turn_completed and turn_aborted —
+  never whether the message was read.
 - **No fleet-wide wake policy.** If a transport has none — as hermes-mesh does not, where
   signature verification at intake *is* the allowlist — then the wake list here is the only
   thing between a chatty peer and a bill.
@@ -164,14 +170,70 @@ restart. A spool held in plugin memory would not.
 - **Fail informatively, never swallow:** an undeliverable message returns `unreachable` and
   names the durable route, so a sender never acts on a lie.
 
+## Delivery receipts — `receipt/1`
+
+`delivered` means a message was handed to a session — not that it was read (there is no `read` state
+anywhere in this protocol). A receiver keeps an append-only ledger (`receipts.jsonl`, default
+`$DSH_HOME/mesh/receipts.jsonl`) with one row per state transition:
+
+| state | written when |
+|---|---|
+| `delivered` | the receiver accepted and queued the envelope (`session: null`) |
+| `turn_started` | a session took the message — the `user/message` carrying it (at the take) |
+| `turn_completed` | the enclosing turn ended `completed` |
+| `turn_aborted` | it was cancelled, raised, refused at start, or the receiver restarted first |
+
+A DSN (HTTP header `X-Mesh-DSN: 1`) is recorded as `kind:"dsn"`, terminal at `delivered`, and
+excluded from `latest`.
+
+**Query.** `POST /mesh/receipt`, signed with the same Ed25519 identity as the mesh over
+`"{X-Mesh-Timestamp}\nPOST\n/mesh/receipt\n{X-Mesh-From}\n" + raw body` (±300 s; 60 req/min per
+authenticated asker; no body-only fallback). Two bodies only:
+`{"message_id":"…","target_agent":"…"}` or `{"latest":true,"target_agent":"…"}`. The answer is
+three-valued — `state`, `absent`, or `unknown` — and always carries `answer`, `target_agent`,
+`receipt_write_failures`, `protocol:"receipt/1"`; a `state` answer adds `message_id`, `state`,
+`session`, `sessions`, `ambiguous`, `at`, `age_s`, `reply`. `400` malformed, `401` missing/bad/stale
+signature, `403` asker is not the sender on that receipt, `429` rate limited. The peer's receipt URL
+is derived from its webhook URL by replacing the final path segment with `receipt`.
+
+**The block (sender side).** Before sending, `mesh-send.mjs` (and the `mesh_send` tool) asks the peer
+for the `latest` predecessor. A send is **refused — nothing sent** — when the predecessor has
+`reply:"yes"`, state `delivered` or `turn_started`, and `age_s < T` (`predecessorBlockMaxAgeS`,
+default 900 s, minimum 60). Refusals are named JSON:
+`{"error":"predecessor_unprocessed", …, "nothing_sent":true, "retry_after_s":…}` (the CLI exits 2);
+an allowed send carries `"predecessor": {…}` on its result. `unknown` always passes; `reply:"no"`, a
+completed/aborted predecessor, a decayed age, and a genuine terminator (`reply:"end"`, `action:"info"`,
+`ref` set — the DSH envelope has no `thread` field) pass. There is no bypass parameter.
+
+**Write failures.** A failed receipt append increments `receipt_write_failures`
+(`max(durable marker, in-memory)`; `last_failure_at` = the later). With failures on record, a message
+whose latest row is not *after* `last_failure_at` answers `unknown` (a `latest` query uses the
+selected message's `delivered` row); `absent` is only answered by a clean, zero-failure store. Clear
+explicitly: `node scripts/mesh-receipts.mjs clear-failures` (loopback-only; durable marker first,
+then in-memory).
+
+`/mesh/health` reports `receipts: {protocol:"receipt/1", write_failures, last_failure_at}`.
+
+Contract: SPEC rev6 Part A + `conformance/VECTORS.md` (fleet authored tree); design binding
+`docs/RECEIPT-1-DESIGN.md`; residual bindings `PROTOCOL-QUESTIONS-dsh-mesh.md`.
+
 ## Testing
 
 ```
-node test/mesh.test.mjs       # envelope, crypto, access, policy, delivery
-node test/outbound.test.mjs   # signing, retries, the peer directory, registry canonical JSON
-node test/smoke.mjs           # the route table, driven with real Ed25519 signatures
-node test/roundtrip.test.mjs  # the tools driving this plugin's own receive route
+node test/mesh.test.mjs             # envelope, crypto, access, policy, delivery
+node test/outbound.test.mjs         # signing, retries, the peer directory, registry canonical JSON
+node test/smoke.mjs                 # the route table, driven with real Ed25519 signatures
+node test/roundtrip.test.mjs        # the tools driving this plugin's own receive route
+node test/cap.test.mjs              # the per-turn injection cap and the runaway breaker
+node test/seat-routing.test.mjs     # the effective-preset + seatCwd addressing rules
+node test/pyjson.test.mjs           # canonical wire bytes, against Python-generated vectors
+node test/receipts.test.mjs         # receipt store/fold/answer, failure counter, block, signing, inbox replay
+node test/receipts-flow.test.mjs    # signed receive → session events → receipt query over the wire
+node test/receipt-vectors.test.mjs  # conformance vectors V1–V20 (exact signed vector bytes for V1/V10)
+node test/receipts-inbox.test.mjs   # the DSH inbox projection: claims, cancel, interrupt, restart, block
 ```
+
+`npm test` runs all eleven suites (518 assertions).
 
 The round trip is the one that makes the halves one thing: it stands up the real receive
 handler on a loopback port, a real identity store in a temp directory, and a stub registry that
@@ -239,6 +301,16 @@ suites and then `npm publish --provenance`.
 
 Two requirements worth knowing: npm CLI **≥ 11.5.1** (the workflow installs the latest), and
 `id-token: write` in the job's permissions — already set.
+
+**Release checklist.** Bump `package.json`, add the `CHANGELOG.md` entry, commit, tag `vX.Y.Z` and
+push the tag, then create the GitHub release:
+
+```bash
+gh release create vX.Y.Z --title "vX.Y.Z — …" --notes-file <notes>
+```
+
+The `publish.yml` workflow runs all eleven suites and then `npm publish --provenance`. `npm test`
+runs the same suites locally; CI runs them on Node 20, 22 and 24.
 
 ## Troubleshooting
 

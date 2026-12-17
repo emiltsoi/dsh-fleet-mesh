@@ -21,8 +21,11 @@
   },
   "files": [
     "lib/",
+    "scripts/",
+    "docs/",
     "cordis.patch.yml",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {
@@ -30,7 +33,7 @@
     "dsh": ">=0.1.5-rc.2"
   },
   "scripts": {
-    "test": "node test/pyjson.test.mjs && node test/mesh.test.mjs && node test/outbound.test.mjs && node test/smoke.mjs && node test/roundtrip.test.mjs"
+    "test": "node test/pyjson.test.mjs && node test/mesh.test.mjs && node test/outbound.test.mjs && node test/smoke.mjs && node test/roundtrip.test.mjs && node test/cap.test.mjs && node test/seat-routing.test.mjs && node test/receipts.test.mjs && node test/receipts-flow.test.mjs && node test/receipt-vectors.test.mjs && node test/receipts-inbox.test.mjs"
   },
   "keywords": [
     "dsh",

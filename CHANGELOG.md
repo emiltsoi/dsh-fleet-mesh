@@ -1,0 +1,108 @@
+# Changelog
+
+All notable changes to `dsh-fleet-mesh`. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and [Semantic Versioning](https://semver.org/).
+
+## [0.3.2] — 2026-12-18
+
+Second cold-review pass over the receipt/1 build (0.3.1).
+
+### Fixed
+
+- **Blocking — restart re-arm was keyed by the wrong id.** The connect-time scan keyed its rebuilt inbox
+  mirror and active turn by the session's directory path; the runtime key is `session.header.id`. The
+  scan now keys by the log's `{type:"session", id}` record (fallback: directory basename). Tests
+  reproduce the probes: post-restart cancel is seen; an active-turn take without a new `turn/start`
+  completes; OLD queued before a restart stays aborted only when actually claimed+dropped while NEW
+  queued behind it stays `delivered`.
+- **`step/start` → abort/filter before `user/message`.** The DSH inbox projection clears `claim.pending`
+  at `step/start`; a message dropped in the `prepareRequest` window between `step/start` and the
+  `user/message` stayed `delivered`. The runtime now remembers the opened claim until a take or
+  `turn/end`; an opened claim no `user/message` took is `turn_aborted` (any `reason.kind`).
+- A `deliverToAgent` that **throws** now closes the pre-written `delivered` row as `turn_aborted` and
+  answers 503 — never leaves `delivered` claiming acceptance.
+- `predecessorBlockMaxAgeS` below the 60 s minimum is **rejected at load** → default 900
+  (`resolveMaxAgeS`, also used by `blockDecision`, `blockRefusal`, `preSendCheck`, `mesh-send` env).
+
+### Tests
+
+- `receipts-inbox.test.mjs` 32 checks: S9/S9b (`step/start` window), S10a/S10b/S10c (restart keying).
+
+## [0.3.1] — 2026-12-18
+
+Fixes from the first cold review of the receipt/1 build (0.3.0).
+
+### Fixed
+
+- **Critical — `absent` under write failures.** A no-row query answered `absent` even when
+  `receipt_write_failures > 0`. It now answers `unknown` (A5.1/A9); `absent` is only for feature-on +
+  zero failures.
+- **The state machine missed the first inbox splice.** DSH fires session events synchronously inside
+  `deliverToAgent`. The `delivered` row is now written before the call, `awaiting` is pre-registered,
+  and the splice binds the user-message id.
+- **Inbox model replaced by the real DSH projection** (`@deepseek-ai/dsh-agent-loop/src/inbox.ts`):
+  two queues (`next-turn`, `next-step`), `claim.pending` / `claim.interrupted`, `outcome:"canceled"`,
+  `step/start`, `turn/end` settlement, `returnClaims` / `restoreInterrupted`.
+- **Restart re-arm.** `reconcileReceipts` rebuilds `awaiting`, inbox mirrors and the active turn from
+  the durable inbox scan, so a message preserved across a restart still reaches `turn_completed`.
+- **`mesh_send` tool** runs the same compose-time pre-send check as `mesh-send.mjs` (refusal
+  `nothing_sent:true`, predecessor view on success); output schema extended.
+- **Explicit clear action added:** `scripts/mesh-receipts.mjs clear-failures` → loopback-only
+  `POST /mesh/receipt-failures/clear` (durable marker first, then in-memory; non-loopback 403).
+- `message_id` reuse across senders is asker-scoped (`entitlementFor`); the predecessor view names
+  `target_agent` even on `unknown`/`absent`.
+
+## [0.3.0] — 2026-12-18
+
+### Added — delivery receipts (`receipt/1`, Part A on the DSH substrate)
+
+- `POST /mesh/receipt` — Ed25519-signed query endpoint over
+  `"{X-Mesh-Timestamp}\nPOST\n/mesh/receipt\n{X-Mesh-From}\n" + raw body` (±300 s; 60 req/min per
+  authenticated asker; no body-only fallback). Two bodies only: `{"message_id":…,"target_agent":…}` or
+  `{"latest":true,"target_agent":…}`. Answers `state | absent | unknown` with the A6.4 field table;
+  `400` malformed, `401` missing/bad/stale signature, `403` asker is not the sender, `429` rate limit.
+- Append-only receipt ledger (`mesh/receipts.jsonl`, default `$DSH_HOME/mesh/receipts.jsonl`); states
+  `delivered → turn_started → turn_completed | turn_aborted` observed from DSH session events
+  (`turn_started` at the take; terminal from the enclosing turn's `turn/end`). DSNs (`X-Mesh-DSN: 1`
+  header) are `kind:"dsn"`, terminal at delivered, excluded from `latest`.
+- Write-failure counter: `max(durable, in-memory)`; confirmation split by query type; explicit
+  clear action.
+- Sender-side **compose-time check** in `mesh-send.mjs`: the §A8 block (`reply=yes` predecessor in
+  `delivered`/`turn_started`, younger than `predecessorBlockMaxAgeS`) → named refusal
+  `{"error":"predecessor_unprocessed", …, "nothing_sent":true, "retry_after_s":…}` (exit 2);
+  an allowed send carries `"predecessor": {…}`. No bypass parameter.
+- `health` reports `receipts: {protocol:"receipt/1", write_failures, last_failure_at}`.
+- Config: `receiptsFile`, `receiptFailuresFile`, `sessionRoot`, `predecessorBlockMaxAgeS` (default 900,
+  min 60), `receiptRatePerMinute` (default 60).
+- Design binding `docs/RECEIPT-1-DESIGN.md`; conformance vectors V1–V20
+  (`test/receipt-vectors.fixture.mjs`); residual bindings `PROTOCOL-QUESTIONS-dsh-mesh.md`.
+- Tests: `receipts.test.mjs`, `receipts-flow.test.mjs`, `receipt-vectors.test.mjs`,
+  `receipts-inbox.test.mjs`.
+
+## [0.2.8] — 2026-12-16
+
+### Fixed
+
+- `seatCwd` is now copied through `normalizeConfig` — the 2026-12-10 seat narrowing had been inert in
+  production. `resolveAgent` treats `seatCwd` as a hard address gate and reports ambiguity rather than
+  silently falling back to the newest session.
+
+## [0.2.7] — 2026-12-16
+
+### Fixed
+
+- Routing uses the preset a session is actually **running** (`agent-preset/selected`), not the preset
+  it was created with; never falls back outside the seat.
+
+## [0.2.6] — 2026-12-16
+
+### Fixed
+
+- A refusal is never recorded as a delivery; a seat is not a header.
+
+## [0.2.5] — 2026-09-24
+
+### Added
+
+- The fleet's canonical wire bytes, proven against Python-generated vectors (the last version published
+  to npm before 0.3.2).
