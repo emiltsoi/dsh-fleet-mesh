@@ -66,5 +66,13 @@ jobs:
       - name: receipt/1 — the DSH inbox projection + restart
         run: node test/receipts-inbox.test.mjs
 
+      # standing/1 — mesh standing Part A (WO-20261221-6): the envelope reference tokens
+      # (about/claim/finding), the (pair, path) finding budget, and the §A6 carrier + health.
+      - name: standing/1 — tokens, budget store, carrier
+        run: node test/standing.test.mjs
+
+      - name: standing/1 — budget + carrier flow over the real handler
+        run: node test/standing-flow.test.mjs
+
       # The suites read a real identity store only when DSH_MESH_LIVE_STORE is set, so
       # they pass on a machine that has never seen a mesh.

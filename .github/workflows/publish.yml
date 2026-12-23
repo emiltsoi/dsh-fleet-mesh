@@ -39,6 +39,8 @@ jobs:
           node test/receipts-flow.test.mjs
           node test/receipt-vectors.test.mjs
           node test/receipts-inbox.test.mjs
+          node test/standing.test.mjs
+          node test/standing-flow.test.mjs
 
       # TRUSTED PUBLISHING — deliberately NO token.
       #

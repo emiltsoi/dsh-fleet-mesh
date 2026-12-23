@@ -217,6 +217,35 @@ then in-memory).
 Contract: SPEC rev6 Part A + `conformance/VECTORS.md` (fleet authored tree); design binding
 `docs/RECEIPT-1-DESIGN.md`; residual bindings `PROTOCOL-QUESTIONS-dsh-mesh.md`.
 
+## Mesh standing — `standing/1`
+
+Implements the substrate-neutral Part A of the mesh standing protocol (`mesh-standing-20261218`
+SPEC rev3 + VECTORS): envelope reference tokens and the `(pair, path)` finding budget.
+
+- **Tokens** (optional, after `ref`, in this order — `thread` is flex anywhere after `id`):
+  `about=<path>@<sha256>` (repo-root-relative path, 64 lowercase hex sha of the bytes read),
+  `claim=C-<16 lowercase hex>`, `finding=1` (literal 1; the sender declares it). The parser is
+  strict: an unknown token, a malformed one, a duplicate or an out-of-order token → 400.
+- **Budget 2** finding-class messages per unordered `(pair, path)`; the sha is ignored. The sender
+  is refused *before delivery* on the third with `finding_budget_exhausted` (`key: "pair-path"`,
+  `count: 2`, `limit: 2`, `nothing_sent: true`, `hint`). A finding with no `about` keys on the
+  pair alone (`key: "pair"`, `path: null`). `finding_budget_reset="WO-…"` records the reset
+  `{pair, path|null, at, wo_id}`, zeroes that key and lets the send proceed.
+- **Unordered**: each seat keeps an append-only ledger (`finding-budget.jsonl` beside
+  `receipts.jsonl`; config `findingBudgetFile`) of its own accepted outbound findings and of the
+  inbound `finding=1` messages it accepted for delivery. `pair` is the two names sorted and joined
+  with `|` (e.g. `cleopatra|linda`). A failed/refused send never counts; a non-finding message is
+  never blocked or counted.
+- **Advert**: `GET /mesh/health` carries `standing: "standing/1"`, and the receipt/1 answer to a
+  `latest` query carries it too. The §A6 carrier is that pre-send `latest` answer: the three
+  tokens are added only when it advertises `standing/1`; absent, `unknown`, or another value →
+  they are omitted and the message goes out as before.
+- **`mesh_send`** gains `about`, `claim`, `finding` (boolean), `finding_budget_reset`. The CLI
+  sender reads `MESH_ABOUT`, `MESH_CLAIM`, `MESH_FINDING=1`, `MESH_FINDING_BUDGET_RESET`.
+- Decisions where Part A left a choice to the substrate are in
+  `docs/PROTOCOL-QUESTIONS-dsh-standing.md`; the observed vectors are in
+  `docs/conformance-dsh-mesh-standing.md`.
+
 ## Testing
 
 ```

@@ -3,6 +3,42 @@
 All notable changes to `dsh-fleet-mesh`. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] — 2026-12-24
+
+### Added — `standing/1` (mesh standing Part A, WO-20261221-6)
+
+- **Envelope reference tokens.** Optional header tokens after `ref`, canonical order:
+  `about=<repo-relative path>@<64 lowercase hex sha256>`, `claim=C-<16 lowercase hex>`, `finding=1`
+  (literal 1 only). `thread` is flex and accepted anywhere after `id` (recorded on the parsed
+  envelope; DSH's policy still anchors on `ref` only and does not emit `thread`).
+- **Strict parser.** The envelope is now tokenised: an unknown token, a malformed `about`/`claim`/
+  `finding`, a duplicate, or an out-of-order token is rejected (`parseEnvelope` → null → HTTP 400).
+  Previously the header regex stopped at `ref` and silently carried anything after it in the body.
+  A body that opens with `[label](url)` is unaffected (no `key:` form).
+- **The `(pair, path)` finding budget** (§A4). Budget 2 finding-class messages per unordered pair per
+  path; the sha is ignored. Sender-side gate shared by `mesh_send` and the CLI sender:
+  a third `finding=1` is refused **before delivery** with the named error
+  `finding_budget_exhausted` (`path`, `key: "pair-path"|"pair"`, `count: 2`, `limit: 2`,
+  `nothing_sent: true`, `hint`). A finding without `about` keys on the pair alone (`key: "pair"`).
+  `finding_budget_reset="<WO id>"` on a send records `{pair, path|null, at, wo_id}`, zeroes that
+  key, and lets the send proceed.
+- **Unordered count.** Each seat's append-only ledger (`finding-budget.jsonl`, beside
+  `receipts.jsonl`; config `findingBudgetFile`) records its own accepted outbound findings
+  (`direction:"out"`) and accepted inbound findings (`direction:"in"`); the `pair` key is canonical:
+  the two names sorted, joined with `|`. Only a message accepted for delivery counts — a failed or
+  refused send never does (B8); a non-finding message is never blocked or counted (B7).
+- **Advert surfaces** (§A5). `GET /mesh/health` carries top-level `standing: "standing/1"`; the
+  receipt/1 answer to a `latest` query carries `standing: "standing/1"`. The sender's §A6 carrier
+  is that pre-send `latest` answer: the three tokens travel only when it advertises `standing/1`;
+  absent / `unknown` / another value → the three tokens are omitted and the message goes as before.
+- **`mesh_send` parameters:** `about`, `claim`, `finding` (boolean), `finding_budget_reset`.
+  CLI (`~/.dsh/mesh/mesh-send.mjs`): `MESH_ABOUT`, `MESH_CLAIM`, `MESH_FINDING=1`,
+  `MESH_FINDING_BUDGET_RESET`; a budget refusal prints the named error JSON and exits 2.
+- **Conformance:** V1–V5, B1–B8, H1–H2b observed on this substrate —
+  `docs/conformance-dsh-mesh-standing.md`; substrate decisions in
+  `docs/PROTOCOL-QUESTIONS-dsh-standing.md`. New suites: `standing.test.mjs` (65),
+  `standing-flow.test.mjs` (50); all 13 suites, 640 checks, 0 failed.
+
 ## [0.3.4] — 2026-12-18
 
 ### Fixed

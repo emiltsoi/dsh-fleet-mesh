@@ -52,6 +52,11 @@ eq('parses the canonical header', parseEnvelope(canonical), {
 	action: 'info',
 	reply: 'no',
 	ref: null,
+	// standing/1: the three token fields + flex thread are null when absent (V5)
+	about: null,
+	claim: null,
+	finding: null,
+	thread: null,
 	body: 'hello there',
 });
 eq('tolerates missing action/reply (defaults info/no)', parseEnvelope('[mesh][from:x][to:y][id:z] hi'), {
@@ -64,6 +69,10 @@ eq('tolerates missing action/reply (defaults info/no)', parseEnvelope('[mesh][fr
 	action: 'info',
 	reply: 'no',
 	ref: null,
+	about: null,
+	claim: null,
+	finding: null,
+	thread: null,
 	body: 'hi',
 });
 eq(
@@ -89,6 +98,10 @@ eq(
 		action: 'do',
 		reply: 'yes',
 		ref: 'm-1',
+		about: null,
+		claim: null,
+		finding: null,
+		thread: null,
 		body: 'answer',
 	}
 );
