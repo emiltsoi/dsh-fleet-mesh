@@ -192,6 +192,38 @@ const leadDecoy = (id, cwd, createdAt) => ({
 	const s2 = normalizeConfig({ agents: { lily: { preset: 'lily' } } });
 	check('and defaults it to null when absent', s2.agents.lily.seatCwd === null);
 }
+	// --- 8. WO-20261218-2 (2026-12-24): a DSH host restart restored a stale session at the seat cwd ---
+	// Before the fix: candidates at launch-root = [live conversation (created Sep 20), restored session
+	// f7eb7b67 (created Oct 14, silent since 12-13)]; createdAt picked the stale ONE and health said
+	// ambiguous:true. The live seat is the one in actual use -> latest durable event time ranks;
+	// createdAt only breaks an exact activity tie. No records -> old createdAt behaviour (tests 1-7).
+	const act = (id, createdAt, times) => ({
+		session: {
+			header: { id, agentPreset: 'lily', cwd: LILY_CWD, createdAt },
+			snapshotEvents: () => times.map((t) => ({ type: 'user/message', time: t })),
+		},
+	});
+	{
+		const liveSeat2 = act('session-live-now', 1758377306071, [1798062000000 - 60000, 1798062000000]); // old createdAt, active NOW
+		const staleRestored = act('session-stale-oct', 1791926785517, [1797086298747]); // newer createdAt, silent since 12-13
+		const r = await resolveAgent({ agents: agentsWith([liveSeat2, staleRestored]), preset: 'lily', sessionId: null, seatCwd: LILY_CWD });
+		check('a stale restored session beside the live one does not win: the most recently active is chosen', r.agent?.session?.header?.id === 'session-live-now', `chose ${r.agent?.session?.header?.id}`);
+		check('and the choice is NOT reported ambiguous (activity separates them)', r.ambiguous === false, JSON.stringify(r));
+		check('and the reason says it was decided by latest event time', /latest event time/.test(r.reason), r.reason);
+	}
+	{
+		const a = act('session-tie-a', 100, [5000]);
+		const b = act('session-tie-b', 200, [5000]);
+		const r = await resolveAgent({ agents: agentsWith([a, b]), preset: 'lily', sessionId: null, seatCwd: LILY_CWD });
+		check('an exact activity tie stays ambiguous and falls back to newest createdAt', r.ambiguous === true && r.agent?.session?.header?.id === 'session-tie-b' && r.rivalIds.includes('session-tie-a'), JSON.stringify(r));
+	}
+	{
+		const a = act('session-recorded', 100, [999]);
+		const b = mk('session-no-records', LILY_CWD, 9999);
+		const r = await resolveAgent({ agents: agentsWith([a, b]), preset: 'lily', sessionId: null, seatCwd: LILY_CWD });
+		check('a candidate with readable records beats a candidate with none', r.agent?.session?.header?.id === 'session-recorded' && r.ambiguous === false, JSON.stringify(r));
+	}
+
 
 console.log('');
 console.log(`  ${pass} passed, ${fail} failed`);

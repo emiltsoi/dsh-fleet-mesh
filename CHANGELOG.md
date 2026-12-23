@@ -3,6 +3,20 @@
 All notable changes to `dsh-fleet-mesh`. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] — 2026-12-24
+
+### Fixed — resolver ambiguity after a host restart (WO-20261218-2, D4)
+
+- **`resolveAgent` ranked same-`seatCwd` candidates only by `createdAt`.** A DSH host restart restored a
+  stale October session at `launch-root` (`session-f7eb7b67…`, silent since 12-13) beside the live
+  conversation; `/mesh/health` then reported `ambiguous: true`, `chosen` = the stale session,
+  `rivalIds` = the live one — the next mesh message would have gone to an empty session. When candidates
+  expose durable event times (`snapshotEvents()` / `log`), they are now ranked by their latest event
+  time; `createdAt` only breaks an exact activity tie. A rival is a real ambiguity only when it is as
+  recently active as the chosen one (an exact tie → still `ambiguous: true` + `rivalIds`, as before).
+  Candidates with no readable records fall back to the old createdAt order unchanged.
+  Tests: `seat-routing.test.mjs` §8 (+5 checks; 28 passed); all 13 suites, 645 checks, 0 failed.
+
 ## [0.4.0] — 2026-12-24
 
 ### Added — `standing/1` (mesh standing Part A, WO-20261221-6)
