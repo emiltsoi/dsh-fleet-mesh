@@ -3,6 +3,21 @@
 All notable changes to `dsh-fleet-mesh`. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] — 2026-12-24
+
+### Added — seat activity: `active` / `last_completed` on the receipt/1 `latest` answer (WO-20261224-19; parity with hermes-mesh 0.1.36)
+
+- `lib/receipts.mjs`: new `activityOf(rows)` fold — per message's last row in append order:
+  `active` = newest `turn_started` (beats `delivered`), else newest `delivered`;
+  `last_completed` = newest `turn_completed` (`turn_aborted` excluded); `kind:"dsn"` skipped.
+  `{message_id, from, state, at}` for active, `{message_id, from, at}` for last_completed.
+- `answerReceipt`: attaches `active` / `last_completed` to `latest` answers whose answer is not
+  `unknown` (state and absent alike). `unknown` answers omit both fields (never null); `message_id`
+  answers untouched; existing fields + `standing` unchanged.
+- Append order, never `at`; crashed turn keeps `active`; per-SEAT (not per-asker).
+- Tests: `test/activity.test.mjs` 58 checks (AC1–AC11 arms + ReceiptStore append-order flow).
+- Docs: README section + `docs/conformance-dsh-mesh-activity.md`.
+
 ## [0.5.1] — 2026-12-24
 
 ### Fixed — conformance-gate LOW findings on `mesh_status` (Britney ACCEPT 2026-12-24, WO-20261224-16)

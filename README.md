@@ -285,6 +285,36 @@ SPEC rev3 + VECTORS): envelope reference tokens and the `(pair, path)` finding b
   (`--names ada,lily`, `--compact`). Env: `MESH_KEY`, `MESH_REGISTRY`, `MESH_FLEET_ROOT`.
 - Conformance record: `docs/conformance-dsh-mesh-status.md`.
 
+## Seat activity — `active` / `last_completed` on the `latest` answer (WO-20261224-19)
+
+Parity with hermes-mesh 0.1.36 (`ReceiptStore.activity()` + adapter attach; SPEC rev2
+`fleet/artifacts/mesh-activity-20261224/SPEC.md`). The receipt/1 `latest` answer — the same surface
+that carries `standing` — now also carries the seat-level slice:
+
+```
+"active":         {"message_id": "<id>", "from": "<sender>", "state": "delivered"|"turn_started", "at": "<iso>"} | null
+"last_completed": {"message_id": "<id>", "from": "<sender>", "at": "<iso>"} | null
+```
+
+- **`active`** — the message the seat is ON: **`turn_started` beats `delivered`** (rev 2). If any
+  message's LAST row state is `turn_started`, active = the newest of those by **append order**;
+  only when none exists, active = the newest message whose last state is `delivered`. A
+  later-delivered queue item never displaces the turn being executed. `null` = measured idle.
+- **`last_completed`** — the newest message whose last state is `turn_completed`
+  (`turn_aborted` is NOT completed). `null` = none.
+- `at` = that message's LAST row `at`; `from` = that row's `sender`. **Append order, never `at`**
+  (same-second → file position decides).
+- **`kind: "dsn"` rows** are notifications, never `active` / `last_completed`.
+- **Crashed turn** — a `turn_started` with no completion keeps `active` set; `active.at` is the
+  staleness read (not a liveness claim).
+- **Per-SEAT** — any asker gets the same slice (unlike `my_last_*`).
+- **Three-valued**: `absent` answers carry the slice (the seat exists even when the asker never
+  wrote); an `unknown` answer (corrupt/unreadable store, or unconfirmed after write failures)
+  **omits both fields** — never null. `message_id` answers are untouched.
+- Fold: `activityOf(rows)` in `lib/receipts.mjs`, attached in `answerReceipt` for `latest` only.
+  Rows are this seat's append-ordered receipt stream (one seat, one file), so append order is file
+  order; no index or extra state file. Conformance: `docs/conformance-dsh-mesh-activity.md`.
+
 ## Testing
 
 ```

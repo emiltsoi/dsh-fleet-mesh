@@ -79,5 +79,10 @@ jobs:
       - name: mesh_status — roster liveness, probe contract, never-raises
         run: node test/status.test.mjs
 
+      # seat-activity (WO-20261224-19): active/last_completed on the latest answer — turn_started
+      # beats delivered, append order, dsn skipped, absent carries / unknown omits.
+      - name: seat-activity — active/last_completed on latest
+        run: node test/activity.test.mjs
+
       # The suites read a real identity store only when DSH_MESH_LIVE_STORE is set, so
       # they pass on a machine that has never seen a mesh.
