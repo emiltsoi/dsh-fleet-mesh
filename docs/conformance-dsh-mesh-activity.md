@@ -3,6 +3,14 @@
 **WO-20261224-19** (by=Zero, req=Emil) · substrate **dsh-mesh** (seat `lily`, Windows DSH host) ·
 release **dsh-fleet-mesh 0.6.0** · tag `v0.6.0` · commit `55c0198` · 2026-12-24 · one writer: lily.
 
+**GATE: ACCEPT (PASS) — Britney, 2026-12-24** (relayed by Zero, mesh e4ed4ceb). Verified her side:
+record `d42cc716` (77 lines) reads as gated; GitHub `refs/tags/v0.6.0` → `55c01981c267…` (matches
+`55c0198`); AC table mirrors hermes 0.1.36 + SPEC rev2; the live before/after evidence (13:13:28 no
+keys → 21:05:03 active turn_started + last_completed + standing) called the strongest part. Stated
+limit: she could not re-run the DSH suite (Windows host, no SSH) — acceptance rests on this record's
+numbers (58 / 783), the GitHub tag check and the live before/after. Two LOW notes (not blocking)
+addressed in this revision — see "Gate findings" below.
+
 Spec: `fleet/artifacts/mesh-activity-20261224/SPEC.md` rev2 (`turn_started` beats `delivered`) ·
 reference: hermes-mesh 0.1.36 (`1706714`: `receipts.py` activity() + adapter latest attach) ·
 sibling conformance: openclaw-mesh (WO-20261224-18, `85568ba`).
@@ -10,8 +18,10 @@ sibling conformance: openclaw-mesh (WO-20261224-18, `85568ba`).
 ## What was built
 
 - **`lib/receipts.mjs`** — new exported `activityOf(rows)` fold + attach in `answerReceipt`.
-  - The store is already per-SEAT (one live file `mesh-receipts/<seat>.<sha1(seat)[:8]>.jsonl`); rows are
-    loaded in append order, so **append position = row index in the loaded stream — never `at`**.
+  - The DSH store is one per-seat append stream: `~/.dsh/mesh/receipts.jsonl` (config `receiptsFile`,
+    default `$DSH_HOME/mesh/receipts.jsonl`) — NOT hermes's `mesh-receipts/<seat>.<sha1(seat)[:8]>.jsonl`
+    naming. Rows are loaded in append order, so **append position = row index in the loaded stream —
+    never `at`**.
   - For each message's LAST row: `turn_started` -> active candidate (by position); `delivered` ->
     active candidate; `turn_completed` -> last_completed candidate; `turn_aborted` -> neither;
     a last row with `kind: "dsn"` is skipped entirely (notifications are not inbound messages).
@@ -65,13 +75,26 @@ sibling conformance: openclaw-mesh (WO-20261224-18, `85568ba`).
   -> live `active` = the newest `turn_started` (the message the seat is on), `last_completed` = the
   newest `turn_completed` (the previous WO turn), `standing` intact. (`hasActive=true hasLastCompleted=true`.)
 
+## Gate findings (Britney, 2026-12-24) — two LOW, addressed
+
+1. **DOC LINE fixed.** The record previously described the store with hermes's naming
+   (`mesh-receipts/<seat>.<sha1(seat)[:8]>.jsonl`). DSH's actual store is the single per-seat stream
+   `~/.dsh/mesh/receipts.jsonl` (`receiptsFile` config; default `$DSH_HOME/mesh/receipts.jsonl`) —
+   corrected above; the live evidence (`~/.dsh/mesh/receipts.jsonl`) is the real file.
+2. **O(n) fold stated + measured.** `activityOf(rows)` recomputes last-row positions from the rows
+   array on every `latest` query (no `_by_id` index, unlike hermes). Cost is linear in the receipt
+   stream length. Measured 2026-12-24 on this seat: **84 rows → 0.0026 ms/call** (2000 runs);
+   synthetic **10,000 rows → 0.36 ms/call** (200 runs). Fine at today's size; if the stream grows
+   large, add an index or a generation rollover (or cap) before it matters.
+
 ## Notes / limits
 
 - DSH has a single per-seat receipt stream (no retained generations / no `_seq` index); the fold
-  recomputes last-row positions from the rows array on each `latest` query.
+  recomputes last-row positions from the rows array on each `latest` query — O(n), measured above
+  (0.0026 ms at 84 rows; 0.36 ms at 10,000 synthetic rows).
 - The "old peer emits neither field" arm is a remote's property, not testable here (same note as
   kore's record).
 - `at` is whatever the last row carries (ISO with offset), not recomputed.
 - Existing DSH gaps unchanged: DSH tools 0/6 registered (the tool descriptors + `scripts/mesh-status.mjs`
   exist; no bearing on receipt/1 latest answers, which are HTTP).
-- Gate: awaiting (not yet accepted at filing).
+- Gate: **ACCEPT (PASS) — Britney, 2026-12-24** (see header; two LOW notes addressed above).
