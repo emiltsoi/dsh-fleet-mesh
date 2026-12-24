@@ -3,6 +3,14 @@
 **WO-20261224-16** (req=Emil, filed by Zero) · substrate **dsh-mesh** (seat `lily`, Windows DSH host) ·
 release **dsh-fleet-mesh 0.5.0**, tag `v0.5.0` · committed 2026-12-24.
 
+**GATE: ACCEPT (PASS) — Britney, 2026-12-24** (relayed by Zero, mesh 70d0e3de). Her checks: record
+`8b2763ab` present in her `~/.hermes`; npm `dsh-fleet-mesh` latest = 0.5.0 (shasum
+`a836dd5f8c126d33`); parity table matches the hermes contract she gated. Stated limit: she did not
+re-run the DSH tests (Windows host, no SSH this pass) — acceptance rests on this record's numbers,
+the npm/registry checks and parity-table consistency. Three LOW findings (not blocking) addressed
+in **0.5.1** below.
+
+
 Parity target: **hermes-mesh 0.1.34** — `hermes_mesh/status.py` @ `571658c` (WO-20261224-12, Britney gate),
 contract as recorded in that module's docstring and `tests/test_status.py`. This is the **read side
 only**: DSH already advertises receipt/1 + standing/1 (WO-20261221-6, closed).
@@ -16,7 +24,7 @@ only**: DSH already advertises receipt/1 + standing/1 (WO-20261221-6, closed).
   service cache per settings object so the 45 s TTL survives calls.
 - `scripts/mesh-status.mjs` — CLI for the same verb (`MESH_SELF=… node scripts/mesh-status.mjs [--names …]`).
 - `lib/index.js` — health `tools.expected: 5 → 6`.
-- `test/status.test.mjs` — 73 checks, 0 failed; roundtrip tool-count assertions updated five → six.
+- `test/status.test.mjs` — 73 checks in 0.5.0, **80 checks in 0.5.1** (gate LOW-1/LOW-2 arms added), 0 failed; roundtrip tool-count assertions updated five → six.
 - README section + CHANGELOG 0.5.0 + CI step.
 
 ## Field parity (hermes → DSH)
@@ -34,7 +42,7 @@ only**: DSH already advertises receipt/1 + standing/1 (WO-20261221-6, closed).
 | `names` subset | full snapshot probed then filtered; cached subset no re-probe | same | ✓ |
 | `busy` | not in final hermes contract (sketch only) | not emitted | — |
 
-## Test arms — `node test/status.test.mjs` → **73 passed, 0 failed**
+## Test arms — `node test/status.test.mjs` → **80 passed, 0 failed** (0.5.1)
 
 - **online / absent / summary / provenance**: state answer → reach `online`, error null, `protocol`
   `receipt/1`, `standing` `standing/1`, `my_last_state` `turn_completed`, `my_last_message_id` `m-1`,
@@ -83,6 +91,23 @@ only**: DSH already advertises receipt/1 + standing/1 (WO-20261221-6, closed).
   for `lily` (local store enrichment); `telegram` (local-only door, not registered) is absent from the
   registry roster.
 
+## Gate findings (Britney, 2026-12-24) — three LOW, addressed in 0.5.1
+
+1. **Concurrency parity gap — FIXED.** hermes used a bounded pool; 0.5.0 used `Promise.all` over the
+   roster with no worker cap. 0.5.1 adds `MAX_WORKERS = 16` and a worker pool in `fresh()` (at most
+   `maxWorkers` probes in flight, default 16, configurable via `createMeshStatus({maxWorkers})`).
+   Test arms: `maxWorkers:2` over 6 peers → every peer probed, `maxActive ≤ 2`; `MAX_WORKERS === 16`.
+2. **Coalescing was a claim without an arm — FIXED.** Test: two concurrent `buildStatus({})` calls
+   over a 2-peer roster with a 30 ms probe → **one** probe set (`calls === 2`, not 4); both callers get
+   a full answer (`online: 2`), neither marked `cached`; the next (serial) call is `cached: true` with
+   no re-probe.
+3. **Roster-source delta — documented.** `summary.total` is **roster-source-dependent, not a fleet
+   constant**: hermes reads its local vault (20, including the leftover demo row `target` →
+   unknown/http-404); DSH reads the registry `/peers` (19). Both honest; the 20-vs-19 delta is exactly
+   that row.
+
+After 0.5.1: `status.test.mjs` 80 checks; all 14 suites **725 checks, 0 failed**.
+
 ## What is NOT claimed / decisions
 
 - **DSH tool registration is still 0/6** on this host (known core-module resolution gap); the verb is
@@ -95,11 +120,10 @@ only**: DSH already advertises receipt/1 + standing/1 (WO-20261221-6, closed).
   `http-429`, `http-503`); a malformed peer URL/no derived receipt URL → `unknown/no-route`.
 - Cache is **in-process per settings object** (DSH tool calls share it); the CLI is one-shot so
   each invocation probes afresh.
-- Probe budget 1.5 s per peer, 16-way concurrency via `Promise.all` over the roster (no explicit
-  worker cap; bounded by roster size 19); no retries.
+- Probe budget 1.5 s per peer; bounded pool of `MAX_WORKERS = 16` concurrent probes (0.5.1); no retries.
 - `checked_at` is the time the fresh snapshot started; `my_last_age_s` uses that epoch.
 - Not exercised live: error classes against real peers (only timeout observed live), registry outage
-  fallback, concurrent-call coalescing (single in-flight promise implemented; not separately tested).
+  fallback. (Concurrent-call coalescing IS tested — see Gate findings.)
 
 ## Reproduce
 

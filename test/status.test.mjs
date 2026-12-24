@@ -15,6 +15,7 @@ import {
 	localIso,
 	TTL_S,
 	PROBE_TIMEOUT_MS,
+	MAX_WORKERS,
 } from '../lib/status.mjs';
 
 let pass = 0;
@@ -224,6 +225,44 @@ console.log('read-only / no side effects');
 	const { svc } = service({ ada: { answer: 'absent', protocol: 'receipt/1' }, lily: { answer: 'absent', protocol: 'receipt/1' } });
 	const out = await svc.buildStatus({});
 	check('absent-answer roster -> online, zero my_last fields', out.peers.every((p) => p.reach === 'online' && p.my_last_state === null && p.standing === null));
+}
+
+console.log('concurrency: bounded pool + in-flight coalescing (gate LOW 1/2, 0.5.1)');
+{
+	// bounded pool: maxWorkers 2 over 6 peers — never more than 2 probes in flight
+	const roster6 = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'].map((n, i) => ({ name: n, role: 'r', platform: 'dsh', url: `http://10.0.0.${i + 1}/mesh/receive` }));
+	let active = 0;
+	let maxActive = 0;
+	const calls = [];
+	const probe = async (ident) => {
+		calls.push(ident.name);
+		active += 1;
+		maxActive = Math.max(maxActive, active);
+		await new Promise((r) => setTimeout(r, 25));
+		active -= 1;
+		return { answer: 'absent', protocol: 'receipt/1' };
+	};
+	const svc = createMeshStatus({ settings: {}, self: { name: 'zero' }, probe, roster: () => roster6.map((r) => ({ ...r })), maxWorkers: 2 });
+	const out = await svc.buildStatus({});
+	check('bounded pool: all 6 peers probed', calls.length === 6 && out.peers.length === 6, `calls=${calls.length}`);
+	check('bounded pool: never more than maxWorkers probes in flight', maxActive <= 2, `maxActive=${maxActive}`);
+	check('bounded pool: MAX_WORKERS default is 16', MAX_WORKERS === 16);
+}
+{
+	// in-flight coalescing: two concurrent buildStatus calls share ONE probe set
+	let calls = 0;
+	const slow = async () => {
+		calls += 1;
+		await new Promise((r) => setTimeout(r, 30));
+		return { answer: 'absent', protocol: 'receipt/1' };
+	};
+	const svc = createMeshStatus({ settings: {}, self: { name: 'zero' }, probe: slow, roster: () => ROSTER.map((r) => ({ ...r })) });
+	const [a, b] = await Promise.all([svc.buildStatus({}), svc.buildStatus({})]);
+	check('two concurrent calls coalesce into ONE probe set', calls === 2, `calls=${calls} for 2 peers`);
+	check('both concurrent callers get a full answer', a.peers.length === 2 && b.peers.length === 2 && a.summary.online === 2 && b.summary.online === 2);
+	check('a coalesced follower is not marked cached', a.cached === false && b.cached === false);
+	const after = await svc.buildStatus({});
+	check('and the snapshot is cached afterwards (no re-probe)', after.cached === true && calls === 2, `calls=${calls}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

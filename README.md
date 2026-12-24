@@ -277,6 +277,10 @@ SPEC rev3 + VECTORS): envelope reference tokens and the `(pair, path)` finding b
   failure still returns a well-formed object (with `error`), never a throw.
 - **Cache**: 45 s in-process TTL per settings object; an optional `names` subset is filtered from
   the cached full snapshot without re-probing.
+- **Concurrency**: bounded pool of `MAX_WORKERS = 16` probes in flight (`maxWorkers` option); two
+  concurrent `buildStatus` calls share one in-flight probe set (coalesced).
+- **`summary.total` is roster-source-dependent, not a fleet constant** — registry `/peers` on DSH
+  (19); hermes's local vault includes the leftover demo row `target` (20).
 - **CLI** (for seats where the tool is not registered): `MESH_SELF=lily node scripts/mesh-status.mjs`
   (`--names ada,lily`, `--compact`). Env: `MESH_KEY`, `MESH_REGISTRY`, `MESH_FLEET_ROOT`.
 - Conformance record: `docs/conformance-dsh-mesh-status.md`.

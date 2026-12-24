@@ -3,6 +3,19 @@
 All notable changes to `dsh-fleet-mesh`. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] — 2026-12-24
+
+### Fixed — conformance-gate LOW findings on `mesh_status` (Britney ACCEPT 2026-12-24, WO-20261224-16)
+
+- **Bounded probe pool**: `MAX_WORKERS = 16` — `fresh()` now runs a worker pool instead of
+  `Promise.all` over the whole roster (`maxWorkers` option). Parity with hermes's bounded pool.
+- **Concurrency test arms added** (`test/status.test.mjs`, 73 → 80 checks): maxWorkers:2 over 6 peers
+  never exceeds 2 in flight; two concurrent `buildStatus` calls coalesce into ONE probe set (calls 2,
+  not 4), both get a full answer, subsequent call is cached.
+- **Doc**: `summary.total` is roster-source-dependent, not a fleet constant (hermes local vault 20
+  incl. leftover demo `target` → unknown/http-404; DSH registry `/peers` 19).
+- Gate record: Britney ACCEPT (PASS) 2026-12-24 on the 0.5.0 record; findings LOW, non-blocking.
+
 ## [0.5.0] — 2026-12-24
 
 ### Added — `mesh_status`: the family roster's liveness (WO-20261224-16; parity with hermes-mesh 0.1.34)
