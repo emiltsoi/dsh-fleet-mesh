@@ -22,13 +22,18 @@ Sender: mesh_send(agent="ada", message="Review this plan", action="do", reply="y
 
 ## Status
 
-**Both halves are complete and tested** — 518 assertions across eleven suites (Node 22 and 24 in CI).
+**Both halves are complete and tested** — 1,139 assertions across nineteen suites (Node 22 and 24
+in CI). Version **0.7.0** closes the remaining capability gaps against **hermes-mesh 0.1.36**:
+sessions/1 door sending + `mesh_sessions`, inbound coalescing / A2A Volume (with archive pins),
+and the pending-reply marker. The full feature × hermes × DSH matrix is in
+[docs/parity-hermes-0.1.36.md](docs/parity-hermes-0.1.36.md).
 
 *Receiving:* signature verification, the delivery matrix, the wake list, the replay window,
-per-envelope dedupe, and the runaway breaker.
+per-envelope dedupe, the runaway breaker, and (opt-in) inbound coalescing.
 
-*Sending:* the five tools below, built on the same tested libraries — envelope signing, the
-delivery retry budget, the peer directory, and a registry client.
+*Sending:* the seven tools below, built on the same tested libraries — envelope signing, the
+delivery retry budget, the peer directory, and a registry client. `mesh_send` runs the sessions/1
+door check as its first pre-send refusal and attaches the pending-reply view to every response.
 
 *Delivery receipts (`receipt/1`):* an append-only receipt ledger, a signed `POST /mesh/receipt`
 query endpoint, and the sender-side block on an unprocessed `reply=yes` predecessor — see
@@ -46,18 +51,27 @@ Named exactly as hermes-mesh names hers, so muscle memory transfers between subs
 | `mesh_register` | publish this agent's row — name, receive URL and public key — to the registry |
 | `mesh_deregister` | withdraw this agent's row |
 | `mesh_status` | the FAMILY roster's liveness — read-only signed receipt/1 probe of every registered peer: `reach` (online/no_answer/unknown), error tags, capability flags, per-asker last state; 45 s cache |
+| `mesh_sessions` | peek at a peer's sessions/1 doors — read-only signed receipt/1 `latest` probe; `{agent, answer, doors, doorless}`; sends nothing (no message, no delivery, no receipt row) |
 
 `mesh_send` returns a result rather than a promise of one: `state` is `delivered` or `error`,
-and a failure names its cause (`unreachable`, `unauthorized`, `unknown-peer`, `not-configured`).
-There is no queue behind it — see below.
+and a failure names its cause (`unreachable`, `unauthorized`, `unknown-peer`, `not-configured`,
+`door_required`, `unknown_door`, `predecessor_unprocessed`, `finding_budget_exhausted`,
+`invalid_session`, …). Every response also carries `pending_reply` (clear | pending | unknown).
+There is no outbound queue behind it — see below. `scripts/mesh-status.mjs` and
+`scripts/mesh-sessions.mjs` expose the two read-only probes from the command line.
 
 ## What it does NOT do
 
 - **No outbound spool.** A send either lands or fails informatively. A spool that reports
   success while nobody is home is a lie the sender then acts on.
 - **No `session.cancel`.** Interrupting an agent's work is a human's call, never a peer's.
+- **No doors advert.** DSH is single-seat per agent (one live session per effective preset /
+  `seatCwd`, no hermes `session_map`), so its `latest` answer emits **no `doors` key** — SPEC
+  sessions/1 §A6 compliant. It does implement the sender half (`door_required` / `unknown_door`,
+  `main`, `from_session`, `mesh_sessions`). See [Sessions/1 — doors](#sessions1--doors-sender-side--mesh_sessions).
 - **No thread ledger yet.** Terminal replies pass through; a ledger waits until a thread
-  actually needs closing.
+  actually needs closing. (Consequently hermes's open-thread leases / `THREAD_CLOSED` / busy gate
+  are not ported — recorded in the parity matrix.)
 - **No read state.** `receipt/1` records delivered, turn_started, turn_completed and turn_aborted —
   never whether the message was read.
 - **No fleet-wide wake policy.** If a transport has none — as hermes-mesh does not, where
@@ -86,6 +100,14 @@ Supply your own values as an id-targeted override in your profile's patch layer:
       - 192.168.0.0/23
     durableRoute: '...'        # named in an "unreachable" reply, so a sender is told
                                # where to write instead of retrying into a void
+    pendingRepliesFile: '...'  # default: pending-replies.json beside receiptsFile
+    coalesce:                  # inbound coalescing — opt-in, default OFF
+      enabled: false           # true = non-urgent info waits and arrives as one digest turn
+      window_seconds: 600      # hermes default; the fleet deployment uses 120
+      max_items: 25            # per digest; the rest stays on disk
+      preview_chars: 700       # per item; long bodies archived + pinned
+      sweep_seconds: 30        # flush tick
+      dir: '...'               # default: <dirname(receiptsFile)>/pending/<target-agent>/
     agents:
       <agent-name>:
         preset: <preset>       # the session is resolved by PRESET, never by a pinned id
@@ -94,8 +116,11 @@ Supply your own values as an id-targeted override in your profile's patch layer:
         wake: []               # who may START a turn — empty ships by default
 ```
 
-The plugin ships **no subnets and no names**: which networks may reach a listener, and who may
-wake an agent, are a deployment's decisions.
+A complete, copyable shape (placeholders only, no secrets) is in
+[`config.example.json`](config.example.json). The plugin ships **no subnets and no names**: which
+networks may reach a listener, and who may wake an agent, are a deployment's decisions.
+Coalescing is opt-in like hermes: the shipped default is OFF; to reduce A2A Volume a deployment
+sets `coalesce.enabled: true` (and may use the fleet's deployed `window_seconds: 120`).
 
 ## Why it binds its own listener
 
@@ -315,6 +340,126 @@ that carries `standing` — now also carries the seat-level slice:
   Rows are this seat's append-ordered receipt stream (one seat, one file), so append order is file
   order; no index or extra state file. Conformance: `docs/conformance-dsh-mesh-activity.md`.
 
+## Sessions/1 — doors (sender side + `mesh_sessions`)
+
+Parity with hermes-mesh 0.1.35 (`WO-20261222-1`, SPEC rev4 Part A) **where DSH is applicable**.
+DSH is single-seat per agent — one live session resolved by effective preset + `seatCwd`, no
+hermes `session_map` — so it emits **no `doors` key** on its own `latest` answer (Part A §A6: a
+substrate that has not implemented the advert shows no doors; a sender must not refuse on
+absence). The sender and display obligations are implemented:
+
+- **Door check — the FIRST pre-send refusal.** `mesh_send` reads the peer's signed receipt/1
+  `latest` answer (the same query it already made for the predecessor block) and, when the answer
+  is `state` or `absent` with a non-empty `doors` roster:
+  - no `session` → **`door_required`** — `nothing_sent: true`, `target_agent`, the roster
+    (`doors`: `{name, use_when, default}`) echoed verbatim, and a `hint` naming every real door as
+    `session="<name>"` plus `session="main" (the default room)`;
+  - a `session` that is not a listed door and not `main` → **`unknown_door`**, same shape plus
+    the bad name echoed as `session`; names are case-exact (`Main` ≠ `main`);
+  - `session="main"` is always legal; a listed door is accepted.
+  - A doorless answer, a missing `doors` key, an `unknown` answer (even one that carries a roster —
+    skew), or a malformed roster **never refuses**: the send goes out as today.
+  - Ordering: argument validation (`session`/`from_session` must match `[A-Za-z0-9_.:-]{1,128}`)
+    → door check → predecessor block → finding budget. A blocking predecessor **and** a roster
+    answers `door_required` first.
+- **`mesh_sessions(agent)`** (7th tool; `scripts/mesh-sessions.mjs`): read-only peek via the same
+  signed `latest` query. Returns `{agent, answer, doors, doorless}`: `answer` is `state | absent |
+  unknown`; `doorless` is `true` when a present answer carries no doors, `false` when it carries a
+  roster, `null` when the answer is `unknown`/unreachable (`doors: []`, `error` present). It sends
+  no message, opens no session, and writes no receipt row.
+- **`from_session`.** `mesh_send` accepts `session` and `from_session`; both travel in the envelope
+  in canonical order `[session:<name>][from_session:<name>]` (`buildSignedRequest`). A message sent
+  from a door renders **`[from_session:<name>]` beside the sender** in the delivered prompt:
+  `[mesh from <sender> [from_session:<name>] · id … · action … · reply …]`; absent `from_session`
+  is byte-identical to the old header. A reply copies the request's `from_session` into its own
+  `session`: the receiving agent reads the rendered door and calls `mesh_send({session:<door>})`.
+- **Not applicable on DSH** (recorded in the parity matrix): the roster advert/derivation
+  (AC1/AC9/AC14), inbound door → mapped-chat routing (AC8), and the literal-`main`-map-key rule.
+  The DSH `session` token is parsed and validated on receive but does not reroute the single seat.
+- **Doors × coalesce** is out of scope per SPEC §A6: a coalesced digest drops `session` /
+  `from_session` and is not door-routed.
+
+## Inbound coalescing — A2A Volume
+
+Parity with hermes-mesh 0.1.29 + archive-locator 0.1.30 (`hermes_mesh/coalesce.py`),
+receiver-side and **opt-in** (`coalesce.enabled`, default **false**). Two rules:
+
+1. **Coalesce.** An inbound envelope that is **non-urgent** (`action:info` and `reply` `no`/empty)
+   is not delivered as a turn. It is appended to a durable per-peer JSONL queue and the HTTP
+   response is `200 {status:"accepted", delivery_id, coalesced:true, pending}` (hermes answers 202
+   with the same body). Once the **oldest** pending item is older than `window_seconds`, the next
+   `sweep_seconds` tick (default 30 s) delivers all pending items as **one digest turn**, oldest
+   first. The trigger is the oldest item's age, not a stretch of quiet, so a steadily-talking peer
+   is flushed roughly every tick.
+2. **Never delay urgent.** An envelope that asks for something (`action:do`, or any `reply` other
+   than `no`) first flushes that peer's pending digest (one turn, all older items, oldest first),
+   then arrives immediately. Order is preserved.
+
+Nothing is dropped: pending queues live on disk (`coalesce.dir`, default
+`<dirname(receiptsFile)>/pending/<target-agent>/<encoded-peer>.<sha1-8>.jsonl`) and survive a
+restart; a failed store write falls through to normal delivery; a failed digest delivery leaves
+the rows on disk. A digest carries at most `max_items` (25); `(N more held on disk — <path>)`
+names the rest. Bodies over `preview_chars` (700) are cut and marked
+`truncated=yes remaining_chars=N … […]`; the full text is archived in `.delivered/<stem>.jsonl`
+and the marker **pins the byte range**:
+`full_text=<path> offset=<n> length=<n> sha=<sha256>`. `resolveArchiveLocator({path,offset,length,sha})`
+returns `{outcome: "resolved"|"expired"|"unpinned"|"broken", rows}`. The archive copies the rows
+**before** composing; a failed copy still delivers the digest with `full_text=unavailable` and
+leaves the rows for a copy-only retry (up to `ARCHIVE_RETRY_MAX = 8`); past the bound one final
+digest is marked `full_text=lost` and the rows are taken. The live archive rotates at 16 MB / 30
+days, keeps at most 3 generations, and a 30-day age floor outranks the cap.
+
+**DSH adaptations.** Pending roots are per target agent then per peer (DSH hosts several agents
+on one listener; hermes runs one adapter per agent). Digest delivery follows DSH's own delivery
+matrix (`followup` for a wake-listed peer, else `inject`; policy cap/runaway can defer it, leaving
+rows on disk). Delivery is awaited before `take()`, so a crash duplicates a digest rather than
+losing it (at-least-once). `receipt/1` rows mirror hermes: `delivered` at coalesce intake
+(session null), then `turn_started` → `turn_completed` / `turn_aborted` for **every** item the
+digest carried (one digest user message maps to all item ids via per-item markers). A digest held
+in the durable inbox is recognised across restart. Test/observability seam:
+`handler.coalesce.{flushDue,flushPeer,coalescers,archiveDegraded,stop}`; log lines include
+`coalesce: stored …`, `coalesce: digest target=… from=… items=N`, and archive warnings.
+
+A deployment reduces A2A Volume by setting `coalesce.enabled: true`; the fleet's deployed window
+is `window_seconds: 120` (with the 30 s tick), while the shipped default mirrors hermes (600).
+
+## Pending-reply marker — `pending_reply`
+
+Parity with hermes-mesh 0.1.32 (`WO-20261215-2`, `pending_replies.py`). After a `reply=yes`, send
+nothing further to that peer until their reply arrives — this is the instrument. **Every
+`mesh_send` response** carries `pending_reply`, computed **pre-send** (so a `reply=yes` never
+answers "pending" because of itself):
+
+- `{state:"clear", peer}` — ledger read cleanly, no live entry for that peer;
+- `{state:"pending", peer, count, oldest:{id, sent_at, age_s}, note}` — one or more unanswered
+  `reply=yes` messages (no TTL; a stale one warns and never refuses the send);
+- `{state:"unknown", peer, note}` — the check could not complete (unreadable/corrupt ledger, or a
+  missing ledger while write failures are on record) — **never** rendered as clear.
+
+The ledger is `pending-replies.json` beside `receipts.jsonl` by default (`pendingRepliesFile`),
+shape `{version:1, pending:[{id,peer,action,thread,sent_at}], overrides:[{peer,at,reason,cleared}]}`
+(hermes-compatible). An entry is **set** when a `reply=yes` send is delivered, or when delivery is
+unconfirmed (`unreachable` — transport error/timeout; a hard 401/403/4xx/5xx refusal does not set
+it). It is **cleared** by an inbound message whose `ref` equals the message id (whatever its reply
+label; sender must match), by `reply=end` from that peer, or by an explicit
+`override_pending="<reason>"` on a later `mesh_send` (non-empty reason only; recorded append-only;
+the response's pre-send view then carries `overridden: true` from the record that was actually
+written). A DSN clears nothing. Writes are atomic (lock file + tmp + fsync + rename); a write
+failure is loud (warning + durable `<stem>.write-failures.json` + counter on `/mesh/health`),
+never raises into the send.
+
+## Parity with hermes-mesh 0.1.36 — gap matrix
+
+[docs/parity-hermes-0.1.36.md](docs/parity-hermes-0.1.36.md) is the feature × hermes × DSH matrix
+with **BUILT / N-A / OUT-OF-SCOPE / DIFFERENT / EXISTING** and the reason for each. The load-bearing
+N/A decisions: DSH emits no doors advert (single-seat); inbound door routing and the
+`main`-map-key rule are hermes bindings; hermes-only tools (`mesh_receipt`,
+`mesh_refresh_identities`, `mesh_publish`, `mesh_health`), the outbound spool/outbox, DSN
+emission, Telegram float, open-thread leases / `THREAD_CLOSED` / busy gate, and per-sender
+envelope rate limiting have no DSH counterpart. Deliberate differences: coalesced answer is 200
+(not 202); per-target pending roots; digest delivery follows DSH's policy; pending-reply health is
+a `/mesh/health` counter; no archive metrics categories.
+
 ## Testing
 
 ```
@@ -329,13 +474,22 @@ node test/receipts.test.mjs         # receipt store/fold/answer, failure counter
 node test/receipts-flow.test.mjs    # signed receive → session events → receipt query over the wire
 node test/receipt-vectors.test.mjs  # conformance vectors V1–V20 (exact signed vector bytes for V1/V10)
 node test/receipts-inbox.test.mjs   # the DSH inbox projection: claims, cancel, interrupt, restart, block
+node test/standing.test.mjs         # standing/1 tokens, finding-budget store, carrier
+node test/standing-flow.test.mjs    # standing/1 budget + carrier over the real handler
+node test/status.test.mjs           # mesh_status roster liveness, probe contract, never-raises
+node test/activity.test.mjs         # active/last_completed on the latest answer
+node test/health-preset.test.mjs    # health effective-preset reporting
+node test/doors.test.mjs            # sessions/1: door check, main, from_session, mesh_sessions peek
+node test/coalesce.test.mjs         # inbound coalescing: batching, pins, retry/lost, durability
+node test/pending-reply.test.mjs    # pending_reply: ledger, pre-send view, inbound clears
 ```
 
-`npm test` runs all eleven suites (518 assertions).
+`npm test` runs all nineteen suites (1,139 assertions; 797 existing + 102 doors + 156 coalesce +
+84 pending-reply). CI runs the same suites on Node 22 and 24.
 
 The round trip is the one that makes the halves one thing: it stands up the real receive
 handler on a loopback port, a real identity store in a temp directory, and a stub registry that
-**verifies the registration signature** rather than accepting it — then drives all five tools
+**verifies the registration signature** rather than accepting it — then drives all seven tools
 through it. Nothing is mocked at the boundary that matters.
 
 No dependencies to install: this plugin uses `node:` builtins only, and CI runs the suites on
@@ -408,7 +562,7 @@ push the tag, then create the GitHub release:
 gh release create vX.Y.Z --title "vX.Y.Z — …" --notes-file <notes>
 ```
 
-The `publish.yml` workflow runs all eleven suites and then `npm publish --provenance`. `npm test`
+The `publish.yml` workflow runs all nineteen suites and then `npm publish --provenance`. `npm test`
 runs the same suites locally; CI runs them on Node 22 and 24.
 
 ## Troubleshooting

@@ -84,10 +84,26 @@ jobs:
       - name: seat-activity — active/last_completed on latest
         run: node test/activity.test.mjs
 
-        # health effective-preset reporting (0.6.1): liveAgents[].preset + sessionsForPreset use the
-        # agent-preset/selected effective preset, not the creation header (header says lily for all).
+      # health effective-preset reporting (0.6.1): liveAgents[].preset + sessionsForPreset use the
+      # agent-preset/selected effective preset, not the creation header (header says lily for all).
       - name: health effective-preset reporting
         run: node test/health-preset.test.mjs
+
+      # sessions/1 (0.7.0, WO-20261225-7): doors sender half — door_required/unknown_door as the
+      # FIRST pre-send refusal, main reserved, doorless/skew never refuses, from_session rendering,
+      # mesh_sessions read-only peek. DSH emits no doors (single-seat: N/A, see parity matrix).
+      - name: sessions/1 — doors (sender + mesh_sessions)
+        run: node test/doors.test.mjs
+
+      # inbound coalescing / A2A Volume (0.7.0): non-urgent mail stored → one digest turn; urgent
+      # flushes first; window/tick; max_items; previews + archive pins; retry/lost; durable restart.
+      - name: inbound coalescing — batching, pins, retry, durability
+        run: node test/coalesce.test.mjs
+
+      # pending-reply marker (0.7.0): three-valued pre-send view on every mesh_send response;
+      # set on delivered/unconfirmed reply=yes; cleared by ref / reply=end / override_pending.
+      - name: pending-reply marker — ledger, view, inbound clears
+        run: node test/pending-reply.test.mjs
 
       # The suites read a real identity store only when DSH_MESH_LIVE_STORE is set, so
       # they pass on a machine that has never seen a mesh.

@@ -1,0 +1,36 @@
+{
+  "host": "0.0.0.0",
+  "port": 8760,
+  "allow": ["192.168.0.0/23"],
+  "fleetRoot": "X:\\.hermes\\fleet\\mesh\\agents",
+  "durableRoute": "vault outbox",
+  "receiptsFile": "C:\\Users\\<you>\\.dsh\\mesh\\receipts.jsonl",
+  "receiptFailuresFile": "C:\\Users\\<you>\\.dsh\\mesh\\receipts-failures.json",
+  "findingBudgetFile": "C:\\Users\\<you>\\.dsh\\mesh\\finding-budget.jsonl",
+  "pendingRepliesFile": "C:\\Users\\<you>\\.dsh\\mesh\\pending-replies.json",
+  "receiptRatePerMinute": 60,
+  "predecessorBlockMaxAgeS": 900,
+  "self": "lily",
+  "coalesce": {
+    "enabled": false,
+    "window_seconds": 600,
+    "max_items": 25,
+    "preview_chars": 700,
+    "sweep_seconds": 30,
+    "dir": "C:\\Users\\<you>\\.dsh\\mesh\\pending"
+  },
+  "agents": {
+    "lily": {
+      "preset": "lily",
+      "seatCwd": "C:\\Users\\<you>",
+      "keyPath": "C:\\Users\\<you>\\.dsh\\mesh\\keys\\lily.pem",
+      "url": "http://192.168.1.34:8760/mesh/receive",
+      "role": "agent",
+      "description": "DSH seat for Lily",
+      "wake": [],
+      "maxInjectedPerTurn": 3,
+      "wakeBudgetMs": 300000,
+      "runawayLimit": 4
+    }
+  }
+}

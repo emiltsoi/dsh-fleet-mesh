@@ -3,6 +3,90 @@
 All notable changes to `dsh-fleet-mesh`. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] — 2026-12-25
+
+### Added — full parity with hermes-mesh 0.1.36 expansions (WO-20261225-7)
+
+Three capabilities, plus the parity matrix, docs and version bump. Existing 16 suites stay green;
+new suites: `doors` 102, `coalesce` 156, `pending-reply` 84 — **19 suites, 1,139 checks**.
+
+**sessions/1 — doors, sender + display half** (`WO-20261222-1` Part A; hermes 0.1.35)
+
+- `lib/doors.mjs`: `doorRefusal()` — the FIRST pre-send refusal. A peer whose `latest` answer
+  (`state`/`absent`) carries a non-empty `doors` roster: no `session` → `door_required`;
+  unknown name → `unknown_door` (bad name echoed); both `nothing_sent: true`, roster in full and
+  a `hint` with each real `session="<name>"` plus `session="main" (the default room)`. `main` is
+  always legal; case-exact names; doorless / absent-roster / `unknown` / skew never refuses.
+- `mesh_send` (`lib/tools.mjs`): accepts `session` + `from_session` (envelope-token validation
+  before the door check); runs the door check before the predecessor block and finding budget;
+  emits the tokens via `buildSignedRequest` in canonical order. The reply side is the sender's
+  choice: read `[from_session:<name>]`, call `mesh_send({session:<name>})`.
+- `deliver.renderPrompt`: renders `[from_session:<name>]` beside the sender; absent → byte-identical
+  old header. AC13 tested against a real signed handler receive.
+- New tool `mesh_sessions(agent)`: read-only signed `latest` peek → `{agent, answer, doors,
+  doorless}` (`doorless` true / false / null; unknown/unreachable `doors: []`, `error`); sends
+  nothing (no message, delivery or receipt row). CLI `scripts/mesh-sessions.mjs`.
+- **DSH posture:** single-seat (no hermes `session_map`) → **no `doors` key is emitted** (SPEC
+  §A6). Advert derivation/AC1/AC9/AC14, inbound door routing/AC8 and the literal-`main` map-key
+  rule are N/A (matrix). Doors × coalesce out of scope per §A6.
+- `/mesh/health` `tools.expected` 6 → **7**; roundtrip tool-count assertions updated.
+
+**Inbound coalescing / A2A Volume** (hermes 0.1.29 + archive-locator 0.1.30)
+
+- `lib/coalesce.mjs`: `Coalescer` — durable per-peer pending JSONL, `due()` on the OLDEST item's
+  age, `max_items` 25, `preview_chars` 700, `add` / `pending` / `take` / `restore`, crash-torn tail
+  repair, malformed/non-object rows skipped on read and preserved by `take`, collision-safe
+  `peerStem` (percent-encode + sha1-8). Archive copy in `.delivered/<stem>.jsonl` with locator
+  `{path, offset, length, sha, rows}`; `resolveArchiveLocator` → `resolved | expired | unpinned |
+  broken`; rotation at 16 MB / 30 days, ≤3 generations with a binding 30-day floor;
+  `full_text=unavailable` / `lost` markers + `ARCHIVE_RETRY_MAX = 8`.
+- `lib/index.js`: `normalizeConfig().coalesce` = `{enabled:false, window_seconds:600, max_items:25,
+  preview_chars:700, sweep_seconds:30, dir}` (snake_case + camelCase accepted; defaults mirror
+  hermes; fleet may set `enabled:true`, `window_seconds:120`). Receive route: non-urgent
+  (`action:info`, `reply` no/empty) stored → `200 {status:"accepted", delivery_id, coalesced:true,
+  pending}` (hermes answers 202 with the same body); urgent (`action:do` or reply ≠ no) flushes the
+  peer's digest FIRST (one turn, oldest first) and then delivers; `sweep_seconds` tick flushes
+  due peers (unref'd interval; `handler.coalesce` seam). Per-target-agent root, per-peer file.
+  Digest prompt (`deliver.renderDigestPrompt`) carries one `[mesh from … id <item>]` marker per
+  item; `deliverToAgent` accepts a pre-minted `messageId` + `renderText`, so ONE digest user
+  message maps to N receipt ids: `delivered` at coalesce intake, then `turn_started` →
+  `turn_completed` / `turn_aborted` per item (take after delivery; at-least-once). Restart
+  reconciliation skips abort for rows still in coalescer queues; a digest held in the durable
+  inbox maps back to all item ids (`inbox-scan.envelopeIdsFromText`). Coalesced inbound
+  `finding=1` counts; store failure falls through to normal delivery.
+- Config block documented in README + `config.example.json`; archive copy failure → digest still
+  delivered with `full_text=unavailable`, copy-only retry; past bound one `full_text=lost` digest
+  then rows taken.
+
+**Pending-reply marker** (hermes 0.1.32, `WO-20261215-2`)
+
+- `lib/pending.mjs`: `PendingReplyStore` — ledger `pending-replies.json` beside `receiptsFile`
+  (config `pendingRepliesFile`), hermes-compatible shape `{version:1, pending:[…], overrides:[…]}`;
+  atomic writes (lock file + tmp + fsync + rename); loud write failures + durable
+  `.write-failures.json`; corrupt ledger → `unknown` (quarantined on the next mutating op);
+  missing + failures → `unknown`; no TTL.
+- Every `mesh_send` response carries `pending_reply` (clear | pending {count, oldest{id, sent_at,
+  age_s}, note} | unknown {note}), computed PRE-send and attached to every path (including
+  not-configured / invalid args / doors / predecessor / budget refusals). Set on delivered or
+  unconfirmed (`unreachable`) `reply=yes`; cleared on inbound `ref` match (sender must match,
+  whatever the reply label), `reply=end` from the peer, or explicit
+  `override_pending="<reason>"` (append-only override record; `overridden` echoes the record,
+  whitespace ignored; a refused send never echoes it). DSNs clear nothing; hard 401/403/4xx/5xx
+  failures do not set. `/mesh/health` gains `pending_reply: {write_failures, last_failure_at}`
+  and `coalesce` config.
+- New `mesh_send` parameter `override_pending`; `mesh_sessions` is the 7th tool.
+
+**Docs / release plumbing**
+
+- `docs/parity-hermes-0.1.36.md`: feature × hermes 0.1.36 × DSH 0.6.1 → 0.7.0 matrix
+  (BUILT / N-A / OUT-OF-SCOPE / DIFFERENT / EXISTING with reasons + AC1–AC14 mapping + differences).
+- README: tools table (`mesh_sessions`), Status, Configure, new sections Sessions/1 doors,
+  Inbound coalescing, Pending-reply marker, Parity matrix, Testing (19 suites / 1,139 checks).
+- `config.example.json`; `scripts/mesh-sessions.mjs`; `.github/workflows/ci.yml` steps for the
+  three new suites; `package.json` 0.6.1 → **0.7.0** and `scripts.test` extended.
+- Tests: `test/doors.test.mjs` (102), `test/coalesce.test.mjs` (156),
+  `test/pending-reply.test.mjs` (84).
+
 ## [0.6.1] — 2026-12-25
 
 ### Fixed — health reporting uses the EFFECTIVE agent preset (not the creation header)
