@@ -84,5 +84,10 @@ jobs:
       - name: seat-activity — active/last_completed on latest
         run: node test/activity.test.mjs
 
+        # health effective-preset reporting (0.6.1): liveAgents[].preset + sessionsForPreset use the
+        # agent-preset/selected effective preset, not the creation header (header says lily for all).
+      - name: health effective-preset reporting
+        run: node test/health-preset.test.mjs
+
       # The suites read a real identity store only when DSH_MESH_LIVE_STORE is set, so
       # they pass on a machine that has never seen a mesh.

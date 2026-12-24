@@ -3,6 +3,22 @@
 All notable changes to `dsh-fleet-mesh`. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] — 2026-12-25
+
+### Fixed — health reporting uses the EFFECTIVE agent preset (not the creation header)
+
+- `lib/index.js` `liveAgentSummary()`: `liveAgents[].preset` now reports `effectivePresetOf(agent)`
+  (last `agent-preset/selected` event; header fallback only when there is none) and adds
+  `headerPreset` for the raw creation header. A session created under the default `lily` header and
+  then switched to `standard` used to be listed as `preset:"lily"`; `/status` then said
+  "live agents 2" as if two lily seats existed. Measured 2026-12-25: session-e7aedb4e
+  (cwd `C:\work\dsh`) header `lily` + `agent-preset/selected standard` at seq 9.
+- `lib/index.js` health `agents[].delivery.sessionsForPreset` now counts sessions by effective
+  preset too (new exported `sessionsForPreset(agents, preset)`).
+- `test/health-preset.test.mjs`: new suite — creation header vs effective preset, `headerPreset`,
+  `sessionsForPreset` counts, missing/empty/throwing agents-service arms.
+- No delivery change: `resolveAgent` already filtered on the effective preset (`deliver.mjs`).
+
 ## [0.6.0] — 2026-12-24
 
 ### Added — seat activity: `active` / `last_completed` on the receipt/1 `latest` answer (WO-20261224-19; parity with hermes-mesh 0.1.36)
