@@ -45,6 +45,7 @@ Named exactly as hermes-mesh names hers, so muscle memory transfers between subs
 | `mesh_sync` | fetch peer identities from the registry into this deployment's own cache |
 | `mesh_register` | publish this agent's row — name, receive URL and public key — to the registry |
 | `mesh_deregister` | withdraw this agent's row |
+| `mesh_status` | the FAMILY roster's liveness — read-only signed receipt/1 probe of every registered peer: `reach` (online/no_answer/unknown), error tags, capability flags, per-asker last state; 45 s cache |
 
 `mesh_send` returns a result rather than a promise of one: `state` is `delivered` or `error`,
 and a failure names its cause (`unreachable`, `unauthorized`, `unknown-peer`, `not-configured`).
@@ -245,6 +246,40 @@ SPEC rev3 + VECTORS): envelope reference tokens and the `(pair, path)` finding b
 - Decisions where Part A left a choice to the substrate are in
   `docs/PROTOCOL-QUESTIONS-dsh-standing.md`; the observed vectors are in
   `docs/conformance-dsh-mesh-standing.md`.
+
+## Family roster — `mesh_status` (WO-20261224-16)
+
+`mesh_health` is THIS seat's counters; `mesh_status` is the FAMILY roster — parity with hermes-mesh
+0.1.34 (`hermes_mesh/status.py`, WO-20261224-12). One read-only call, no arguments (optional
+`names: [...]` subset):
+
+- **Roster**: every registered peer from the mesh registry (`registryUrl`), enriched with
+  `platform` (and fallback role/url) from the local identity store; a registry outage falls back
+  to the addressable local-store peers rather than failing.
+- **Probe**: one signed `receipt/1` `{"latest":true}` query per peer — the existing pre-send query
+  path (`queryPredecessor`), 1.5 s budget, no retries. **Sends no message**; no session; no receipt
+  store write.
+- **Per-peer fields** (same names as hermes): `name, role, platform, url, reach, error,
+  error_detail, protocol, standing, my_last_state, my_last_age_s, my_last_message_id, probe_ms`.
+  - `reach` is an **enum string**, never bool/null: `online` (receipt/1 answered) |
+    `no_answer` (timeout/refused/unreachable — a resting state, not an alarm) | `unknown` (no
+    receipt path http-4xx, unparseable body, protocol mismatch, signing failure, local error).
+  - `error` = per-peer tag (`timeout`, `refused`, `no-route`, `reset`, `http-404`…, `unparseable`,
+    `protocol`, `bad-answer`, `signing-failed`, `dns`, `transport`, `internal`), `null` when online;
+    `error_detail` = raw text when it differs from the tag.
+  - capability flags heard from the same answer: `protocol` (`receipt/1`), `standing`
+    (`standing/1` or null).
+  - `my_last_state` / `my_last_age_s` / `my_last_message_id` — **PER-ASKER**: this seat's own last
+    receipt state toward that peer. Not a global busy light; never compare across peers.
+    `my_last_age_s` = `checked_at` − the receipt answer's `at` row timestamp, whole seconds.
+  - provenance: `checked_at` (local ISO with offset), `ttl_s` (45), `cached`; `probe_ms` per peer.
+- **Never raises**: one peer's exception → `reach=unknown, error=internal`; a roster or clock
+  failure still returns a well-formed object (with `error`), never a throw.
+- **Cache**: 45 s in-process TTL per settings object; an optional `names` subset is filtered from
+  the cached full snapshot without re-probing.
+- **CLI** (for seats where the tool is not registered): `MESH_SELF=lily node scripts/mesh-status.mjs`
+  (`--names ada,lily`, `--compact`). Env: `MESH_KEY`, `MESH_REGISTRY`, `MESH_FLEET_ROOT`.
+- Conformance record: `docs/conformance-dsh-mesh-status.md`.
 
 ## Testing
 

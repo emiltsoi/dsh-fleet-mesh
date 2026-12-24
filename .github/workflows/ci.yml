@@ -74,5 +74,10 @@ jobs:
       - name: standing/1 — budget + carrier flow over the real handler
         run: node test/standing-flow.test.mjs
 
+      # mesh_status — family-roster liveness (WO-20261224-16): enum reach, error tags, capability
+      # flags, per-asker last state, cache, never-raises arms, no-message probe.
+      - name: mesh_status — roster liveness, probe contract, never-raises
+        run: node test/status.test.mjs
+
       # The suites read a real identity store only when DSH_MESH_LIVE_STORE is set, so
       # they pass on a machine that has never seen a mesh.

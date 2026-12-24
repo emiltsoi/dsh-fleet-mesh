@@ -3,6 +3,32 @@
 All notable changes to `dsh-fleet-mesh`. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] — 2026-12-24
+
+### Added — `mesh_status`: the family roster's liveness (WO-20261224-16; parity with hermes-mesh 0.1.34)
+
+- Read-only probe of every **registered** peer (registry roster, enriched with `platform`/role from
+  the local identity store; a registry outage falls back to addressable local peers): one signed
+  receipt/1 `{"latest":true}` query per peer (1.5 s, no retries — the existing pre-send query
+  path; **sends no message**, opens no session, writes no receipt row).
+- Per-peer record mirrors hermes `hermes_mesh/status.py`: `name, role, platform, url, reach, error,
+  error_detail, protocol, standing, my_last_state, my_last_age_s, my_last_message_id, probe_ms`.
+  - `reach` is an ENUM STRING — `online | no_answer | unknown` (never bool/null).
+  - `error` tag: timeout/refused/no-route/reset/http-4xx/http-5xx/unparseable/protocol/bad-answer/
+    signing-failed/dns/transport/internal; null when online; `error_detail` carries the raw text.
+  - capability flags `protocol` / `standing` from the same answer.
+  - `my_last_state` / `my_last_age_s` / `my_last_message_id`: PER-ASKER last receipt state of THIS
+    seat's messages toward that peer (not a global busy light). age = checked_at − receipt `at`.
+  - provenance: `checked_at` (local ISO+offset), `ttl_s` 45, `cached`; `probe_ms`.
+  - one peer's exception never fails the call → `unknown/internal`; a catastrophic failure still
+    returns a well-formed object with an `error` field (never raises).
+- 45 s in-process TTL cache per settings object; optional `names: [...]` subset filtered from the
+  cached full snapshot without re-probing.
+- Tool `mesh_status` (6th tool) + `scripts/mesh-status.mjs` CLI; health `tools.expected` 5 → 6.
+- Tests: `test/status.test.mjs` (73 checks); roundtrip tool-count assertions updated to six.
+- Conformance record: `docs/conformance-dsh-mesh-status.md` (live run 2026-12-24 08:34 HKT:
+  19 peers, 18 online / 1 no_answer / 0 unknown).
+
 ## [0.4.1] — 2026-12-24
 
 ### Fixed — resolver ambiguity after a host restart (WO-20261218-2, D4)

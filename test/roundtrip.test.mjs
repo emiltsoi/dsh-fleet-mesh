@@ -7,7 +7,7 @@
 //   * a REAL fleet identity store in a temp directory,
 //   * a stub registry that VERIFIES the registration signature rather than accepting it,
 //
-// and then drives the five tools through it. Nothing here talks to a real fleet, and nothing
+// and then drives the six tools through it. Nothing here talks to a real fleet, and nothing
 // is mocked at the boundary that matters: the envelope is signed for real, POSTed over a real
 // socket, verified against a real public key, and delivered to a real handler.
 import { createServer } from 'node:http';
@@ -167,11 +167,12 @@ const settings = normalizeConfig({
 receiveHandler = createMeshHandler(receiveCtx, settings);
 const tools = Object.fromEntries(createToolDescriptors(settings).map((d) => [d.name, d]));
 
-eq('the five tools are named as hermes-mesh names them', Object.keys(tools).sort(), [
+eq('the six tools are named as hermes-mesh names them', Object.keys(tools).sort(), [
 	'mesh_deregister',
 	'mesh_list',
 	'mesh_register',
 	'mesh_send',
+	'mesh_status',
 	'mesh_sync',
 ]);
 
@@ -267,7 +268,7 @@ const applyConfig = () => ({ fleetRoot, port: 0, host: '127.0.0.1', agents: { li
 // profile. If a future edit drops either from `inject`, this fails immediately.
 eq('the plugin declares every service it reads', [...inject].sort(), ['agents', 'tools']);
 
-// The helper on its own: this is the five-tools-into-the-harness step.
+// The helper on its own: this is the six-tools-into-the-harness step.
 const handed = [];
 const stubTools = {
 	register: (definition) => {
@@ -276,14 +277,15 @@ const stubTools = {
 	},
 };
 const wiringDisposers = registerMeshTools({ tools: stubTools, defineTool: (d) => d, settings, logger: () => {} });
-eq('all five tools are handed to the harness', handed.map((d) => d.name).sort(), [
+eq('all six tools are handed to the harness', handed.map((d) => d.name).sort(), [
 	'mesh_deregister',
 	'mesh_list',
 	'mesh_register',
 	'mesh_send',
+	'mesh_status',
 	'mesh_sync',
 ]);
-eq('and a disposer comes back for each', wiringDisposers.length, 5);
+eq('and a disposer comes back for each', wiringDisposers.length, 6);
 for (const dispose of wiringDisposers) dispose();
 eq('which unregister them again', handed.length, 0);
 ok('a missing tools service is refused loudly, not silently', (() => {
@@ -319,7 +321,7 @@ const corePresent = Boolean(
 		existsSync(join(process.env.DSH_HOME, 'profiles', 'node_modules', '@deepseek-ai', 'dsh-tools', 'package.json'))
 );
 if (corePresent) {
-	eq('the core is present, so the profile-relative fallback resolves and all five tools register', handed.length, 5);
+	eq('the core is present, so the profile-relative fallback resolves and all six tools register', handed.length, 6);
 	ok('with no resolution warning', !logs.some((l) => l.includes('could not load @deepseek-ai/dsh-tools')));
 } else {
 	ok(
