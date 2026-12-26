@@ -267,6 +267,11 @@ this plugin then brings the **seat** live without a click.
 - **D4/D5 — runbook**: the operator/Zero steps (WOL → wait → `GET /mesh/health` → liveAgents →
   fallback `schtasks /run /tn Lily-DSH-Autostart`) live in `~/.dsh/body/WAKE-LILY.md`, with the
   measured reboot/WOL timings in `docs/wo-20261225-23-autostart.md`.
+- **Live measurement (2026-12-27, EMIL_DESKTOP)**: shutdown initiated 05:40:35 → power-off
+  05:41:41 → NAS WOL 05:42:32 → boot 05:43:01 → DSH via the task 05:43:54 → bridge start
+  05:44:27 → **seat resumed `session/end-seed` 05:44:36** with no human input (first user
+  message 05:46:52). First boot also caught the bridge `loopback-blocked` miss; see
+  `dsh-telegram-bridge` 0.4.1.
 
 ### Hardening parity — WO-20261226-14
 

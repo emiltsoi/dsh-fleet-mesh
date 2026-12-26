@@ -33,6 +33,13 @@ Telegram traffic to a cold seat get 503 `unreachable — no live session with ef
   `autoResume: true`. Companion: the `Lily-DSH-Autostart` Scheduled Task brings DSH up at logon
   (WO-20261225-23 D1), and `dsh-telegram-bridge` 0.4.0 holds a boot-window DM until the seat is
   live (D3).
+- **Live verification (2026-12-27)**: real `shutdown /s` + NAS Wake-on-LAN on EMIL_DESKTOP — the
+  task fired at logon+25 s (05:43:54), DSH auto-started (pid 8404), and the seat resumed via
+  `session/end-seed` at 05:44:36 with **no human input** (4 min 01 s after shutdown initiation;
+  2 min 55 s after power-off). The first boot also caught a bridge bug — the DM was refused
+  `loopback-blocked` because the bridge did not pass `allowLoopback` to the 0.8.0 SSRF policy —
+  fixed in `dsh-telegram-bridge` **0.4.1** (bridge default ON; `allowLoopback:false` = strict).
+  Full timeline, incident notes and runbook: [docs/wo-20261225-23-autostart.md](docs/wo-20261225-23-autostart.md).
 
 ## [0.8.0] — 2026-12-26
 
