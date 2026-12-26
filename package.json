@@ -34,7 +34,7 @@
     "dsh": ">=0.1.5-rc.2"
   },
   "scripts": {
-    "test": "node test/pyjson.test.mjs && node test/mesh.test.mjs && node test/outbound.test.mjs && node test/smoke.mjs && node test/roundtrip.test.mjs && node test/cap.test.mjs && node test/seat-routing.test.mjs && node test/receipts.test.mjs && node test/receipts-flow.test.mjs && node test/receipt-vectors.test.mjs && node test/receipts-inbox.test.mjs && node test/standing.test.mjs && node test/standing-flow.test.mjs && node test/status.test.mjs && node test/activity.test.mjs && node test/health-preset.test.mjs && node test/doors.test.mjs && node test/coalesce.test.mjs && node test/pending-reply.test.mjs"
+    "test": "node test/pyjson.test.mjs && node test/mesh.test.mjs && node test/outbound.test.mjs && node test/smoke.mjs && node test/roundtrip.test.mjs && node test/cap.test.mjs && node test/seat-routing.test.mjs && node test/receipts.test.mjs && node test/receipts-flow.test.mjs && node test/receipt-vectors.test.mjs && node test/receipts-inbox.test.mjs && node test/standing.test.mjs && node test/standing-flow.test.mjs && node test/status.test.mjs && node test/activity.test.mjs && node test/health-preset.test.mjs && node test/doors.test.mjs && node test/coalesce.test.mjs && node test/pending-reply.test.mjs && node test/hardening.test.mjs"
   },
   "keywords": [
     "dsh",
