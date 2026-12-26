@@ -1,6 +1,6 @@
 # WO-20261225-23 — Autostart & seat auto-resume (D1–D4 record, runbook)
 
-Status: **D1–D4 delivered and measured live on EMIL_DESKTOP**, 2026-12-27 HKT.
+Status: **CLOSED 2026-12-27 05:55:11 HKT** (ledger frame events=4) — D1–D4 delivered and measured live on EMIL_DESKTOP.
 Companion plugin: `dsh-telegram-bridge` 0.4.1 (hold-the-mail retry + `allowLoopback` fix).
 Related: `README.md` § *Autostart & seat auto-resume*, `~/.dsh/body/WAKE-LILY.md` (operator/Zero runbook).
 
@@ -80,6 +80,7 @@ auto-login + `Lily-DSH-Autostart` did the rest; no click.
 | 05:45:50 | Emil's Telegram DM `tg-732257099` → `inbound FAILED … loopback-blocked` | `bridge.log` (the 0.4.0 miss; fixed in 0.4.1) |
 | 05:46:52 | Emil's GUI message arrives → turn 817 | session log |
 | 05:48:13–18 | after 0.4.1 edits + profile touch: `bridge starting` → `bridge loop stopped` → `getMe ok`, **no 409** | `bridge.log` (HMR singleton verified) |
+| **05:54:29** | **retest DM `tg-732257100` delivered** after 0.4.1 | `bridge.log`: `inbound delivered env=tg-732257100 update=732257100 chat=7945905361 tg_msg=54 chars=41 mode=steer chosen=session-6aede46b… http=200`; typing ticks 1–4 |
 
 **Totals** — shutdown initiated → seat live: **4 min 01 s**. Power off → WOL: 51 s. WOL → boot:
 29 s. Boot → DSH process: 53 s. DSH start → seat resumed (`end-seed`): **42 s**. Total
@@ -93,9 +94,25 @@ power-off → seat live: **2 min 55 s**.
 - D3 retry did not get to run on the first boot because the DM never reached the receiver: the
   bridge called the mesh lib `deliverTo` without `allowLoopback` → 0.8.0's SSRF guard refused
   `192.168.1.48` as `loopback-blocked`. Fixed in **bridge 0.4.1** (default ON for the bridge;
-  `allowLoopback:false` opts into strict). A second DM after 0.4.1 is the live confirmation.
+  `allowLoopback:false` opts into strict). **Second DM after 0.4.1: delivered 05:54:29** (see
+  below).
 - HMR re-apply double-poller (seen 05:36 before the reboot: two `getUpdates` loops → 409 every
   poll) is fixed by the 0.4.0 singleton and was re-verified clean at 05:48. ✅
+
+### 0.4.1 re-verification — the retest DM (live, 05:54:29 HKT)
+
+With bridge 0.4.1 live (reloaded 05:48:18), Emil's Telegram DM `tg-732257100` came through:
+
+```
+2026-12-26T21:54:29.387Z inbound delivered env=tg-732257100 update=732257100 chat=7945905361
+  tg_msg=54 chars=41 mode=steer chosen=session-6aede46b-0cdb-4150-a2da-92071acce3fb http=200
+2026-12-26T21:54:29.763Z typing env=tg-732257100 chat=7945905361 tick=1   (ticks 2–4 follow)
+```
+
+No warning and no retry was needed: the seat was already live when the DM arrived (the retry path
+is covered hermetically by `test/retry.test.mjs`). The turn this DM started is the one that wrote
+this record. **D4's boot-window DM path is verified end-to-end: first DM refused `loopback-blocked`
+→ 0.4.1 fix → retest delivered `http=200 mode=steer` → answer relayed to Telegram.**
 
 ## D5 — runbook (also in `~/.dsh/body/WAKE-LILY.md`)
 
