@@ -2,6 +2,8 @@
   "host": "0.0.0.0",
   "port": 8760,
   "allow": ["192.168.0.0/23"],
+  "allowLoopback": true,
+  "registryReplaySigning": "domain",
   "fleetRoot": "X:\\.hermes\\fleet\\mesh\\agents",
   "durableRoute": "vault outbox",
   "receiptsFile": "C:\\Users\\<you>\\.dsh\\mesh\\receipts.jsonl",

@@ -12,6 +12,7 @@ Ports the applicable findings of `mesh-peer-registry` PR #4 (merge `04c9e73`; re
 Node/Windows relay. Full matrix, including N/A-with-reason for Python-server-only surfaces:
 [`docs/hardening-parity-20261226.md`](docs/hardening-parity-20261226.md). New suite
 `test/hardening.test.mjs` (149 assertions); **20 suites, 1,290 checks green**.
+**Merged:** PR #1 → `fdfddd6` (reviewed by Britney; F-1 fix `9780848`; CI green Node 22/24).
 
 - **Outbound SSRF policy** (`lib/target-policy.mjs`, `lib/outbound.mjs`): literal loopback,
   RFC1918 private, link-local (incl. `169.254.169.254`), IPv6 loopback/ULA/link-local and

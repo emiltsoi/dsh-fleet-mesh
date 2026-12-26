@@ -22,10 +22,14 @@ Sender: mesh_send(agent="ada", message="Review this plan", action="do", reply="y
 
 ## Status
 
-**Both halves are complete and tested** — 1,139 assertions across nineteen suites (Node 22 and 24
-in CI). Version **0.7.0** closes the remaining capability gaps against **hermes-mesh 0.1.36**:
-sessions/1 door sending + `mesh_sessions`, inbound coalescing / A2A Volume (with archive pins),
-and the pending-reply marker. The full feature × hermes × DSH matrix is in
+**Both halves are complete and tested** — 1,290 assertions across twenty suites (Node 22 and 24
+in CI). Version **0.8.0** adds the mesh-peer-registry PR #4 hardening parity (WO-20261226-14):
+strict SSRF target policy, redirect/response-cap hardening, registry replay + domain separation,
+`ReplayWindow`, and strict envelope validation — see
+[docs/hardening-parity-20261226.md](docs/hardening-parity-20261226.md). Version **0.7.0** closed
+the remaining capability gaps against **hermes-mesh 0.1.36**: sessions/1 door sending +
+`mesh_sessions`, inbound coalescing / A2A Volume (with archive pins), and the pending-reply
+marker. The full feature × hermes × DSH matrix is in
 [docs/parity-hermes-0.1.36.md](docs/parity-hermes-0.1.36.md).
 
 *Receiving:* signature verification, the delivery matrix, the wake list, the replay window,
@@ -610,8 +614,9 @@ push the tag, then create the GitHub release:
 gh release create vX.Y.Z --title "vX.Y.Z — …" --notes-file <notes>
 ```
 
-The `publish.yml` workflow runs all nineteen suites and then `npm publish --provenance`. `npm test`
-runs the same suites locally; CI runs them on Node 22 and 24.
+The `publish.yml` workflow runs all twenty suites (including `test/hardening.test.mjs`) and then
+`npm publish --provenance`. `npm test` runs the same suites locally; CI runs them on Node 22 and
+24. WO-20261226-14 (0.8.0) was reviewed by Britney and merged as PR #1 (`fdfddd6`).
 
 ## Troubleshooting
 

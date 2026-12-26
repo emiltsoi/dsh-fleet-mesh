@@ -105,5 +105,11 @@ jobs:
       - name: pending-reply marker — ledger, view, inbound clears
         run: node test/pending-reply.test.mjs
 
+      # WO-20261226-14 (0.8.0): mesh-peer-registry PR #4 hardening parity — strict SSRF target
+      # policy, registry replay/domain signing, monotonic ReplayWindow, strict about/envelope
+      # validation, redirect refusal + response caps.
+      - name: hardening parity — SSRF, replay/domain signing, envelope strictness, caps
+        run: node test/hardening.test.mjs
+
       # The suites read a real identity store only when DSH_MESH_LIVE_STORE is set, so
       # they pass on a machine that has never seen a mesh.
