@@ -12,7 +12,7 @@ import { ReplayWindow } from '../lib/replay.mjs';
 import { aboutParts, isValidAbout, parseEnvelope, buildEnvelope } from '../lib/envelope.mjs';
 import { checkRegistryBaseUrl, createRegistry, canonicalJson, REGISTRY_REPLAY_DOMAIN } from '../lib/registry.mjs';
 import { deliverTo } from '../lib/outbound.mjs';
-import { isBlockedAddress, classifyAddress, resolveTargetUrl } from '../lib/target-policy.mjs';
+import { isBlockedAddress, classifyAddress, resolveTargetUrl, parseIpv6 } from '../lib/target-policy.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -225,7 +225,17 @@ eq('deregister refuses with no signer too', (await noSigner.deregister('lily')).
 group('outbound SSRF — strict by default; explicit allowLoopback opt-in (findings 1, 6)');
 const BLOCKED_BY_DEFAULT = ['127.0.0.1', '127.8.8.8', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.48', '169.254.169.254', '::1', 'fe80::1', 'fd00::1', '100.64.0.1', '198.18.0.1', '224.0.0.1', '240.0.0.1', '0.0.0.0', '::', '::ffff:127.0.0.1'];
 for (const ip of BLOCKED_BY_DEFAULT) eq(`blocked by default: ${ip}`, isBlockedAddress(ip), true);
-for (const ip of ['8.8.8.8', '1.1.1.1', '93.184.216.34', '2606:4700:4700::1111']) eq(`allowed by default: ${ip}`, isBlockedAddress(ip), false);
+
+// F-1 (Britney review 2026-12-26): the classifier must parse IPv6 numerically — the
+// same address in an UNCOMPRESSED or embedded spelling must get the same verdict.
+for (const ip of ['0:0:0:0:0:0:0:1', '0:0:0:0:0:ffff:127.0.0.1', '0:0:0:0:0:0:7f00:1', '::ffff:0:127.0.0.1', '64:ff9b::127.0.0.1', '64:ff9b::7f00:1', '2002:7f00:1::', '::127.0.0.1', 'fe80:0:0:0:0:0:0:1', 'fd00:0:0:0:0:0:0:1', '2001:0db8:0:0:0:0:0:1']) {
+	eq(`uncompressed / embedded spelling blocked by default: ${ip}`, isBlockedAddress(ip), true);
+	eq(`…and admitted once allowLoopback opts in: ${ip}`, isBlockedAddress(ip, { allowLoopback: true }), false);
+}
+eq('NAT64/6to4 with a public embedded IPv4 is allowed', [isBlockedAddress('64:ff9b::8.8.8.8'), isBlockedAddress('2002:0808:0808::1'), isBlockedAddress('::ffff:8.8.8.8')], [false, false, false]);
+eq('parseIpv6: ::1 → 8 groups', [parseIpv6('::1').length, parseIpv6('::1')[7], parseIpv6('nope')], [8, 1, null]);
+eq('parseIpv6: uncompressed loopback equals compressed', parseIpv6('0:0:0:0:0:0:0:1'), parseIpv6('::1'));
+for (const ip of ['8.8.8.8', '1.1.1.1', '93.184.216.34', '2606:4700:4700::1111', '2606:4700:4700:0:0:0:0:1111']) eq(`allowed by default: ${ip}`, isBlockedAddress(ip), false);
 eq('allowLoopback admits loopback / RFC1918 / link-local', [isBlockedAddress('127.0.0.1', { allowLoopback: true }), isBlockedAddress('192.168.1.48', { allowLoopback: true }), isBlockedAddress('169.254.169.254', { allowLoopback: true })], [false, false, false]);
 eq('…but never CGNAT / benchmark / multicast / reserved', [isBlockedAddress('100.64.0.1', { allowLoopback: true }), isBlockedAddress('224.0.0.1', { allowLoopback: true }), isBlockedAddress('240.0.0.1', { allowLoopback: true })], [true, true, true]);
 eq('IPv4-mapped IPv6 is unmapped before classification', classifyAddress('::ffff:7f00:1')?.family, 4);
@@ -235,7 +245,7 @@ const noFetch = async () => {
 };
 const req = { headers: {}, body: Buffer.from('') };
 const noSleep = async () => {};
-for (const u of ['http://127.0.0.1:9/mesh/receive', 'http://169.254.169.254/latest/meta-data/', 'http://10.0.0.1/', 'http://192.168.1.1/admin', 'http://[::1]:9/', 'http://[fe80::1]/', 'http://0.0.0.0/']) {
+for (const u of ['http://127.0.0.1:9/mesh/receive', 'http://169.254.169.254/latest/meta-data/', 'http://10.0.0.1/', 'http://192.168.1.1/admin', 'http://[::1]:9/', 'http://[fe80::1]/', 'http://0.0.0.0/', 'http://[0:0:0:0:0:0:0:1]/', 'http://[0:0:0:0:0:ffff:127.0.0.1]/', 'http://[64:ff9b::127.0.0.1]/', 'http://[2002:7f00:1::]/']) {
 	const r = await deliverTo({ url: u, request: req, fetchImpl: noFetch, sleep: noSleep });
 	eq(`deliverTo refuses ${u}`, r.code, 'loopback-blocked');
 }

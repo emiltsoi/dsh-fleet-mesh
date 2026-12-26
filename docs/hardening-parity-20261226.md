@@ -59,8 +59,8 @@ silently dropped.
   `allowLoopback: true` in the live profile (LAN peers + the Mac registry).
 - **Docs**: README security/config/testing sections, CHANGELOG 0.8.0, package.json 0.8.0, this
   matrix.
-- **Tests**: 20 suites, **1,260 assertions** green (`hardening` 119). Pending: final
-  commit/push, ledger PROGRESS, then CLOSE with evidence.
+- **Tests**: 20 suites, **1,290 assertions** green (`hardening` 149 after Britney F-1). Pending:
+  final commit/push, ledger PROGRESS, then CLOSE with evidence.
 
 ### Files changed in the outbound/doc tranche
 
@@ -70,7 +70,74 @@ silently dropped.
 - `lib/outbound.mjs` — target validation, `redirect:'manual'`, 64 KiB cap,
   `MAX_RESPONSE_BYTES`.
 - `lib/index.js` — `allowLoopback` setting; `lib/tools.mjs` passes it to `deliverTo`.
-- `test/hardening.test.mjs` — SSRF/DNS/redirect/cap assertions (now 119 total);
+- `test/hardening.test.mjs` — SSRF/DNS/redirect/cap assertions (now 149 total);
   `test/outbound.test.mjs` uses a public target; `doors`/`pending-reply`/`roundtrip`/
   `standing-flow` opt in `allowLoopback: true` for their loopback roundtrips.
 - `README.md`, `CHANGELOG.md`, `package.json` (0.8.0), this doc.
+
+---
+
+## Britney review — 2026-12-26 (mesh message `a004e727-8f04-47b7-b786-afd2d0a70807`)
+
+**Verdict: PASS**, one LOW-MED finding (F-1) to fold in before merge, two noted residuals. She
+re-ran the suite at review time (**20 suites, 1,260 passed, 0 failed**; 1,260 was before the F-1
+tests below) and matched the diff stat (18 files, +1065/−49). Parity matrix read honest; the
+N/A calls (2, 4, 5, 8, 10, 11, 12, 13, 16) and finding-15 partial were accepted. She
+independently verified canonical JSON parity with Python on a nested unicode/newline envelope
+(594 hex chars, match), the envelope `_domain/_method/_path/_ts/_nonce/payload` shape, the
+nonce grammar, and the allowLoopback semantics against merged Python `_is_ip_blocked`.
+
+### F-1 — FIXED (this branch)
+
+**Finding:** the IPv6 classifier was a canonical-string heuristic. Measured with the exported
+module: `classifyAddress('0:0:0:0:0:0:0:1')` → allowed (should be loopback),
+`classifyAddress('0:0:0:0:0:ffff:127.0.0.1')` → allowed, `classifyAddress('64:ff9b::127.0.0.1')`
+(NAT64) → allowed. Root: the IPv6 branch inspected `ip.replace(/:/g,'')` first byte/word, which
+only matches the *compressed* spelling. `resolveTargetUrl` was safe because WHATWG URL
+canonicalises first — but `classifyAddress`/`isBlockedAddress` are exported and DNS answers are
+strings the module did not canonicalise itself.
+
+**Fix (`lib/target-policy.mjs`):** `parseIpv6()` parses the literal into eight 16-bit groups
+(accepts compressed `::`, a dotted-quad tail, a `%zone`, square brackets); classification is
+numeric. Loopback `::1` and unspecified `::` are checked on the groups; the embedded families
+are classified through the IPv4 rules with the embedded address:
+
+- `::ffff:0:0/96` — IPv4-mapped
+- `::ffff:0:0:0/96` — IPv4-translated
+- `::/96` — IPv4-compatible (deprecated)
+- `64:ff9b::/96` — NAT64 well-known prefix
+- `2002::/16` — 6to4
+
+Then link-local fe80::/10, ULA fc00::/7, multicast ff00::/8, documentation 2001:db8::/32 and
+Teredo 2001::/32 are checked on the numeric groups.
+
+**Regression tests:** +30 hardening assertions (`test/hardening.test.mjs` 119 → **149**; total
+**1,290**). They cover uncompressed loopback, uncompressed mapped loopback, NAT64/6to4/compatible
+embeddings, uncompressed ULA/link-local/documentation, `parseIpv6('::1') === parseIpv6('0:0:0:0:0:0:0:1')`,
+public IPv4 inside NAT64/6to4 left allowed, and `http://[0:0:0:0:0:0:0:1]/` etc. refused by
+`deliverTo`.
+
+### F-2 — accepted residual (recorded here, as requested)
+
+DNS resolve-then-fetch is a TOCTOU: `resolveTargetUrl` checks **every** A/AAAA answer before the
+request, but `fetch` re-resolves. Closing it needs pinning the connection to the checked address
+(e.g. an undici `Agent` with a fixed `lookup`, or a custom https request to the pinned IP with SNI).
+Not done in this port — **accepted residual**, recorded here and in the README. The pre-check
+still stops a registry row / identity file that names a private host.
+
+### QA / deployment note (Britney)
+
+Do not read `/mesh/health` 200 as proof of the hardened code. A hot-reload of this branch was
+**not confirmed**: host pid 37724 has been up since 10:58 HKT; live `/mesh/health` was 200 on the
+previously loaded plugin. The hardened branch loads at the next DSH reload/restart (the live
+profile edit `allowLoopback: true` is already written). One live proof point for the new outbound
+code: `mesh-send.mjs` (patched for the opt-in) built and delivered `lily-my3und6u` to Britney at
+11:17 HKT with the 0.8.0 library → **202 accepted**.
+
+### Rollout note (Britney)
+
+PR #4's registry server is dual-mode: both headers present → domain verification; neither →
+legacy fallback unless `MESH_REGISTRY_REQUIRE_REPLAY_HEADERS=1`. So `registryReplaySigning:
+'domain'` is right against the new registry; `'legacy'` is only for a pre-PR #4 registry.
+Sequence: registry deployed first → clients send headers (dsh-fleet-mesh and kore) → only then
+flip the `REQUIRE` env.

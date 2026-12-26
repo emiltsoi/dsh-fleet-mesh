@@ -200,10 +200,17 @@ restart. A spool held in plugin memory would not.
   outbound peer URL is validated before any attempt. Literal loopback, RFC1918 private,
   link-local (incl. `169.254.169.254`), IPv6 loopback/ULA/link-local and documentation ranges
   are **refused by default** (`loopback-blocked`, detail names the knob) — there is no
-  auto-allow. Hostnames are DNS-resolved and **every** returned address is checked. The LAN
-  mesh opts in explicitly with `allowLoopback: true`. CGNAT, benchmark, multicast and reserved
-  ranges stay blocked even then. This knob is about *target admission only*: Node `fetch`
-  always verifies TLS and this port has no `CERT_NONE`/`verify_tls` coupling to disable.
+  auto-allow. Hostnames are DNS-resolved and **every** returned address is checked. IPv6 is
+  parsed to eight numeric groups — never matched as text — so uncompressed spellings and the
+  embedded families (IPv4-mapped `::ffff:0:0/96`, translated `::ffff:0:0:0/96`, compatible
+  `::/96`, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`) get the same verdict as their IPv4
+  equivalent. The LAN mesh opts in explicitly with `allowLoopback: true`. CGNAT, benchmark,
+  multicast and reserved ranges stay blocked even then. This knob is about *target admission
+  only*: Node `fetch` always verifies TLS and this port has no `CERT_NONE`/`verify_tls`
+  coupling to disable. **Accepted residual (F-2, Britney review):** DNS resolve-then-fetch is a
+  TOCTOU — every address is checked before the request, but fetch re-resolves; closing it needs
+  connection pinning (e.g. an undici Agent with a fixed lookup). Recorded in
+  [`docs/hardening-parity-20261226.md`](docs/hardening-parity-20261226.md).
 - **HTTP client hardening (finding 6):** redirects are never followed (`redirect: 'manual'`;
   a 3xx is `redirect-blocked`), outbound webhook responses are capped at 64 KiB
   (`response-too-large`), registry responses at 4 MiB, registry base URLs must be http(s) with
@@ -232,7 +239,7 @@ finding-by-finding matrix — ported / partial / N/A-with-reason — is in
 [`docs/hardening-parity-20261226.md`](docs/hardening-parity-20261226.md). In short: strict
 outbound SSRF policy + no redirects + response caps, registry replay protection with domain
 separation, a monotonic bounded `ReplayWindow`, strict `about`/token/envelope validation, and a
-new adversarial suite (`test/hardening.test.mjs`, 119 assertions). This package has no registry
+new adversarial suite (`test/hardening.test.mjs`, 149 assertions). This package has no registry
 server, SQLite store, thread ledger, outbound spool or identity vault, so findings whose
 counterpart does not exist here are marked N/A rather than silently dropped.
 
@@ -525,7 +532,7 @@ node test/pending-reply.test.mjs    # pending_reply: ledger, pre-send view, inbo
 node test/hardening.test.mjs         # WO-20261226-14: SSRF policy, replay/domain signing, about strictness, caps
 ```
 
-`npm test` runs all twenty suites (1,260 assertions; 1,141 previous + 119 hardening). CI runs
+`npm test` runs all twenty suites (1,290 assertions; 1,141 previous + 149 hardening). CI runs
 the same suites on Node 22 and 24.
 
 The round trip is the one that makes the halves one thing: it stands up the real receive

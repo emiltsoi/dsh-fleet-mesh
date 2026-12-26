@@ -11,7 +11,7 @@ Ports the applicable findings of `mesh-peer-registry` PR #4 (merge `04c9e73`; re
 `mesh_peer_registry_review.md`, 17 findings — 2 Critical, 4 High, 8 Medium, 3 Low) to the
 Node/Windows relay. Full matrix, including N/A-with-reason for Python-server-only surfaces:
 [`docs/hardening-parity-20261226.md`](docs/hardening-parity-20261226.md). New suite
-`test/hardening.test.mjs` (119 assertions); **20 suites, 1,260 checks green**.
+`test/hardening.test.mjs` (149 assertions); **20 suites, 1,290 checks green**.
 
 - **Outbound SSRF policy** (`lib/target-policy.mjs`, `lib/outbound.mjs`): literal loopback,
   RFC1918 private, link-local (incl. `169.254.169.254`), IPv6 loopback/ULA/link-local and
@@ -39,6 +39,13 @@ Node/Windows relay. Full matrix, including N/A-with-reason for Python-server-onl
 - **Tests/docs:** `test/hardening.test.mjs`; `roundtrip` stub registry verifies the domain
   envelope + replay headers; loopback round-trip suites opt in `allowLoopback: true`; parity
   matrix; README security/config/testing sections.
+- **Britney review (2026-12-26) — PASS, F-1 fixed in this branch:** the IPv6 classifier was a
+  canonical-string heuristic (`0:0:0:0:0:0:0:1`, `0:0:0:0:0:ffff:127.0.0.1`, `64:ff9b::127.0.0.1`
+  were allowed by the exported classifier). Now `parseIpv6()` parses eight numeric groups and
+  classifies numerically; IPv4-mapped/translated/compatible, NAT64 `64:ff9b::/96` and 6to4
+  `2002::/16` hook into the IPv4 rules. **F-2** (DNS resolve-then-fetch TOCTOU) is recorded as
+  an accepted residual in the parity doc, with the deployment QA note (hot-reload of this
+  branch was not confirmed; `/mesh/health` 200 is not proof of the new code).
 
 ## [0.7.0] — 2026-12-25
 
