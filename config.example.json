@@ -4,6 +4,8 @@
   "allow": ["192.168.0.0/23"],
   "allowLoopback": true,
   "registryReplaySigning": "domain",
+  "sessionIdOverride": "session-00000000-0000-0000-0000-000000000000",
+  "autoResume": true,
   "fleetRoot": "X:\\.hermes\\fleet\\mesh\\agents",
   "durableRoute": "vault outbox",
   "receiptsFile": "C:\\Users\\<you>\\.dsh\\mesh\\receipts.jsonl",

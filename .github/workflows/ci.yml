@@ -111,5 +111,9 @@ jobs:
       - name: hardening parity — SSRF, replay/domain signing, envelope strictness, caps
         run: node test/hardening.test.mjs
 
+      # WO-20261225-23 (0.9.0): seat auto-resume supervisor + sessionIdOverride belt.
+      - name: seat auto-resume — supervisor, retries, belt resolution, config wiring
+        run: node test/auto-resume.test.mjs
+
       # The suites read a real identity store only when DSH_MESH_LIVE_STORE is set, so
       # they pass on a machine that has never seen a mesh.

@@ -22,14 +22,17 @@ Sender: mesh_send(agent="ada", message="Review this plan", action="do", reply="y
 
 ## Status
 
-**Both halves are complete and tested** — 1,290 assertions across twenty suites (Node 22 and 24
-in CI). Version **0.8.0** adds the mesh-peer-registry PR #4 hardening parity (WO-20261226-14):
-strict SSRF target policy, redirect/response-cap hardening, registry replay + domain separation,
-`ReplayWindow`, and strict envelope validation — see
-[docs/hardening-parity-20261226.md](docs/hardening-parity-20261226.md). Version **0.7.0** closed
-the remaining capability gaps against **hermes-mesh 0.1.36**: sessions/1 door sending +
-`mesh_sessions`, inbound coalescing / A2A Volume (with archive pins), and the pending-reply
-marker. The full feature × hermes × DSH matrix is in
+**Both halves are complete and tested** — 1,328 assertions across twenty-one suites (Node 22 and
+24 in CI). Version **0.9.0** adds seat auto-resume + the `sessionIdOverride` belt
+(WO-20261225-23): after a host restart the plugin resumes the canonical seat so mesh and Telegram
+traffic can reach it without a click — see *Autostart & seat auto-resume* below and
+[docs/wo-20261225-23-autostart.md](docs/wo-20261225-23-autostart.md). Version **0.8.0** added the
+mesh-peer-registry PR #4 hardening parity (WO-20261226-14): strict SSRF target policy,
+redirect/response-cap hardening, registry replay + domain separation, `ReplayWindow`, and strict
+envelope validation — see [docs/hardening-parity-20261226.md](docs/hardening-parity-20261226.md).
+Version **0.7.0** closed the remaining capability gaps against **hermes-mesh 0.1.36**: sessions/1
+door sending + `mesh_sessions`, inbound coalescing / A2A Volume (with archive pins), and the
+pending-reply marker. The full feature × hermes × DSH matrix is in
 [docs/parity-hermes-0.1.36.md](docs/parity-hermes-0.1.36.md).
 
 *Receiving:* signature verification, the delivery matrix, the wake list, the replay window,
@@ -234,6 +237,36 @@ restart. A spool held in plugin memory would not.
   own event stream — **never by mesh traffic**, which must not be able to vouch for itself.
 - **Fail informatively, never swallow:** an undeliverable message returns `unreachable` and
   names the durable route, so a sender never acts on a lie.
+
+### Autostart & seat auto-resume — WO-20261225-23
+
+After a Windows reboot the rack auto-logs-in (Emil), and a logon Scheduled Task brings DSH up;
+this plugin then brings the **seat** live without a click.
+
+- **D1 — Scheduled Task `Lily-DSH-Autostart`** (Windows, user `tsoiy`): trigger AtLogOn
+  (`Delay=PT25S`), action `…\DeepSeek Harness.exe` (working dir = install dir), Interactive /
+  Limited. On demand: `schtasks /run /tn Lily-DSH-Autostart` (works without an admin shell; it was
+  registered as one's own interactive task via `Register-ScheduledTask`). Remove:
+  `Unregister-ScheduledTask -TaskName Lily-DSH-Autostart -Confirm:$false`. XML summary and the
+  WOL runbook are in [`docs/wo-20261225-23-autostart.md`](docs/wo-20261225-23-autostart.md).
+- **D2 — seat auto-resume**: `autoResume` (default true when `sessionIdOverride` is set;
+  `autoResume:false` opts out) starts `createSeatAutoResume` from `apply()`. It polls
+  `agents.list()`; while no live session has the **effective preset** at `seatCwd`, it calls
+  `agents.resume({ sessionId: sessionIdOverride })` — throttled by `autoResumeAttemptEveryMs`
+  (5000), bounded by `autoResumeWindowMs` (180000; 0 = no limit), polling every
+  `autoResumePollMs` (2000). It stops as soon as the seat is live.
+- **belt — `sessionIdOverride`**: the canonical seat id. It is also applied to the sole/`self`
+  agent's `sessionId` when that entry has none, so a FIRST inbound mesh/Telegram envelope to a
+  cold host calls `agents.resume({sessionId})` and delivers. `resolveAgent` prefers an
+  already-live seat at the same preset + `seatCwd` (e.g. a bridged session with a new id) over
+  resurrecting the pinned pre-bridge id; the pin is resumed only when no live seat matches.
+- **D3 — hold the mail**: `dsh-telegram-bridge` 0.4.0 retries `unreachable` / HTTP 503 deliveries
+  every `deliverRetryIntervalMs` (12000) for up to `deliverRetryWindowMs` (180000) with the same
+  signed envelope, instead of warning and dropping; the window expiring still warns (with the
+  retry count). Non-retryable refusals (401/403/400) still warn immediately.
+- **D4/D5 — runbook**: the operator/Zero steps (WOL → wait → `GET /mesh/health` → liveAgents →
+  fallback `schtasks /run /tn Lily-DSH-Autostart`) live in `~/.dsh/body/WAKE-LILY.md`, with the
+  measured reboot/WOL timings in `docs/wo-20261225-23-autostart.md`.
 
 ### Hardening parity — WO-20261226-14
 
@@ -534,10 +567,11 @@ node test/doors.test.mjs            # sessions/1: door check, main, from_session
 node test/coalesce.test.mjs         # inbound coalescing: batching, pins, retry/lost, durability
 node test/pending-reply.test.mjs    # pending_reply: ledger, pre-send view, inbound clears
 node test/hardening.test.mjs         # WO-20261226-14: SSRF policy, replay/domain signing, about strictness, caps
+node test/auto-resume.test.mjs        # WO-20261225-23: seat auto-resume supervisor + sessionIdOverride belt
 ```
 
-`npm test` runs all twenty suites (1,290 assertions; 1,141 previous + 149 hardening). CI runs
-the same suites on Node 22 and 24.
+`npm test` runs all twenty-one suites (1,328 assertions; 1,141 previous + 149 hardening + 38
+auto-resume). CI runs the same suites on Node 22 and 24.
 
 The round trip is the one that makes the halves one thing: it stands up the real receive
 handler on a loopback port, a real identity store in a temp directory, and a stub registry that
@@ -614,9 +648,10 @@ push the tag, then create the GitHub release:
 gh release create vX.Y.Z --title "vX.Y.Z — …" --notes-file <notes>
 ```
 
-The `publish.yml` workflow runs all twenty suites (including `test/hardening.test.mjs`) and then
-`npm publish --provenance`. `npm test` runs the same suites locally; CI runs them on Node 22 and
-24. WO-20261226-14 (0.8.0) was reviewed by Britney and merged as PR #1 (`fdfddd6`).
+The `publish.yml` workflow runs all twenty-one suites (including `test/hardening.test.mjs` and
+`test/auto-resume.test.mjs`) and then `npm publish --provenance`. `npm test` runs the same suites
+locally; CI runs them on Node 22 and 24. WO-20261226-14 (0.8.0) was reviewed by Britney and
+merged as PR #1 (`fdfddd6`).
 
 ## Troubleshooting
 

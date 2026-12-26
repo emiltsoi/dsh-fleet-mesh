@@ -3,6 +3,37 @@
 All notable changes to `dsh-fleet-mesh`. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [0.9.0] — 2026-12-27
+
+### Added — seat auto-resume + `sessionIdOverride` belt (WO-20261225-23, D2)
+
+After a rack reboot DSH loads its plugins but no session is live until someone clicks — mesh and
+Telegram traffic to a cold seat get 503 `unreachable — no live session with effective preset
+"lily"`. This release makes the seat come up by itself.
+
+- **`lib/auto-resume.mjs`**: `createSeatAutoResume` + `findLiveSeat`. Started from `apply()` when
+  `autoResume` is on: polls `agents.list()`; if no live session matches the seat's **effective
+  preset** (and `seatCwd` when configured), calls `agents.resume({ sessionId })` for the
+  canonical seat; throttled (`attemptEveryMs`), bounded (`windowMs`, 0 = no limit), stops as soon
+  as the seat is live, idempotent `start()`, `stop()` on dispose, never throws out of a timer.
+  Full preset docs: see `README.md` § *Autostart & seat auto-resume* and
+  `docs/wo-20261225-23-autostart.md`.
+- **Config**: `sessionIdOverride` (the canonical seat id; also applied to the sole/`self` agent's
+  `sessionId` when it has none — the inbound resolver's **belt** then `agents.resume()`s a cold
+  seat on the first mesh/Telegram envelope) and `autoResume` (default **true** when
+  `sessionIdOverride` is set; `false` opts out), `autoResumePollMs` (2000),
+  `autoResumeAttemptEveryMs` (5000), `autoResumeWindowMs` (180000; 0 = no limit).
+- **Belt safety in `resolveAgent`**: when a pinned `sessionId` is cold but a live seat with the
+  same preset at `seatCwd` exists (e.g. a bridged session with a new id), the live seat is used;
+  the pinned id is resumed only when no live seat matches. Pinned-live precedence unchanged.
+- **Tests**: new `test/auto-resume.test.mjs` (38 assertions: tick, retries, window expiry, stop,
+  idempotent start, wrong-cwd/wrong-preset decoys, belt resolution, config wiring) → **21 suites,
+  1,328 checks** green.
+- **Live profile**: `sessionIdOverride: 'session-6aede46b-0cdb-4150-a2da-92071acce3fb'`,
+  `autoResume: true`. Companion: the `Lily-DSH-Autostart` Scheduled Task brings DSH up at logon
+  (WO-20261225-23 D1), and `dsh-telegram-bridge` 0.4.0 holds a boot-window DM until the seat is
+  live (D3).
+
 ## [0.8.0] — 2026-12-26
 
 ### Security — hardening parity with mesh-peer-registry PR #4 (WO-20261226-14)
