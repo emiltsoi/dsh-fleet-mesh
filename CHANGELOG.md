@@ -3,6 +3,50 @@
 All notable changes to `dsh-fleet-mesh`. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] — 2026-12-26
+
+### Security — hardening parity with mesh-peer-registry PR #4 (WO-20261226-14)
+
+Ports the applicable findings of `mesh-peer-registry` PR #4 (merge `04c9e73`; review
+`mesh_peer_registry_review.md`, 17 findings — 2 Critical, 4 High, 8 Medium, 3 Low) to the
+Node/Windows relay. Full matrix, including N/A-with-reason for Python-server-only surfaces:
+[`docs/hardening-parity-20261226.md`](docs/hardening-parity-20261226.md). New suite
+`test/hardening.test.mjs` (149 assertions); **20 suites, 1,290 checks green**.
+
+- **Outbound SSRF policy** (`lib/target-policy.mjs`, `lib/outbound.mjs`): literal loopback,
+  RFC1918 private, link-local (incl. `169.254.169.254`), IPv6 loopback/ULA/link-local and
+  documentation ranges are refused by default (`loopback-blocked`, detail names the knob);
+  hostname targets are DNS-resolved and **every** address is checked; no auto-allow. New
+  `allowLoopback` config (default `false`) is the explicit opt-in the LAN mesh needs — it only
+  admits targets, never touches TLS verification (no `CERT_NONE` path exists here). CGNAT,
+  benchmark, multicast and reserved ranges stay blocked. Non-http(s) schemes → `invalid-target`.
+- **HTTP client hardening** (findings 6): `deliverTo` uses `redirect:'manual'` (3xx →
+  `redirect-blocked`) and caps peer responses at 64 KiB (`response-too-large`); registry
+  client caps at 4 MiB, refuses non-http(s) / credentialed base URLs, encodes path segments.
+- **Registry replay protection + domain separation** (finding 3, `lib/registry.mjs`):
+  `mesh_register`, `mesh_deregister` and `mesh_refresh` sign
+  `{_domain:'mesh-registry/v1', _method, _path, _ts, _nonce, payload}` and send
+  `X-Mesh-Timestamp` + `X-Mesh-Nonce`; `refresh`/`deregister` are now signed at all (they
+  previously sent no signature). `registryReplaySigning: 'domain'` is the default; `'legacy'`
+  is the opt-out for an un-updated registry.
+- **`ReplayWindow`** (`lib/replay.mjs`, finding 9): monotonic clock, bounded TTL + maxSize,
+  `checkAndAdd()` (no await between test and insert), `discard`/`clear`.
+- **Strict envelope validation** (finding 7, `lib/envelope.mjs`): `about` rejects `..`/empty
+  segments, backslash/UNC, `://`/scheme, control chars, `[`/`]`; empty token values are
+  rejected; `thread`/`session`/`from_session` token grammar enforced; `buildEnvelope`
+  validates before emitting; `envelopeProblems` flags bad session/from_session/thread.
+- **`canonicalJson`** rejects `NaN`/`Infinity` (finding 15, `allow_nan=False` parity).
+- **Tests/docs:** `test/hardening.test.mjs`; `roundtrip` stub registry verifies the domain
+  envelope + replay headers; loopback round-trip suites opt in `allowLoopback: true`; parity
+  matrix; README security/config/testing sections.
+- **Britney review (2026-12-26) — PASS, F-1 fixed in this branch:** the IPv6 classifier was a
+  canonical-string heuristic (`0:0:0:0:0:0:0:1`, `0:0:0:0:0:ffff:127.0.0.1`, `64:ff9b::127.0.0.1`
+  were allowed by the exported classifier). Now `parseIpv6()` parses eight numeric groups and
+  classifies numerically; IPv4-mapped/translated/compatible, NAT64 `64:ff9b::/96` and 6to4
+  `2002::/16` hook into the IPv4 rules. **F-2** (DNS resolve-then-fetch TOCTOU) is recorded as
+  an accepted residual in the parity doc, with the deployment QA note (hot-reload of this
+  branch was not confirmed; `/mesh/health` 200 is not proof of the new code).
+
 ## [0.7.0] — 2026-12-25
 
 ### Added — full parity with hermes-mesh 0.1.36 expansions (WO-20261225-7)

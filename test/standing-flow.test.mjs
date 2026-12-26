@@ -170,7 +170,7 @@ const lindaBudget = new FindingBudgetStore(LINDA_BUDGET);
 const cleoBudget = new FindingBudgetStore(CLEO_BUDGET);
 
 const baseSettings = (extra) =>
-	normalizeConfig({
+	normalizeConfig({ allowLoopback: true,
 		fleetRoot,
 		refusalLog: join(root, 'refusals.log'),
 		deliveryLog: join(root, 'deliveries.log'),

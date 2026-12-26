@@ -110,6 +110,7 @@ writeFileSync(join(fleetRoot, 'lily', 'identity.yaml'), identityFor('lily', rece
 // ---- a stub registry that VERIFIES the signature ---------------------------------
 const registryCalls = [];
 let lastSignatureValid = null;
+let lastReplayHeaders = null;
 const registryServer = createServer((req, res) => {
 	const chunks = [];
 	req.on('data', (c) => chunks.push(c));
@@ -122,13 +123,21 @@ const registryServer = createServer((req, res) => {
 			res.end(JSON.stringify(value));
 		};
 		if (req.method === 'POST' && req.url === '/register') {
-			// The real registry signs the CANONICAL JSON of the payload subset and verifies
-			// against the public key in that same payload. Do exactly that.
+			// PR #4: the registry verifies the DOMAIN-SEPARATED, replay-protected envelope when
+			// both X-Mesh-Timestamp and X-Mesh-Nonce are present; the legacy bare-payload
+			// signature is accepted only when neither header is present. Verify exactly that.
 			try {
 				const payload = JSON.parse(body);
+				const ts = req.headers['x-mesh-timestamp'];
+				const nonce = req.headers['x-mesh-nonce'];
+				lastReplayHeaders = { ts, nonce };
+				const signedObject =
+					ts !== undefined && nonce !== undefined
+						? { _domain: 'mesh-registry/v1', _method: req.method, _path: '/register', _ts: Number(ts), _nonce: nonce, payload }
+						: payload;
 				lastSignatureValid = verify(
 					null,
-					Buffer.from(canonicalJson(payload), 'utf8'),
+					Buffer.from(canonicalJson(signedObject), 'utf8'),
 					createPublicKey(payload.public_key),
 					Buffer.from(signature, 'base64')
 				);
@@ -153,7 +162,7 @@ await new Promise((resolve) => registryServer.listen(0, '127.0.0.1', resolve));
 const registryUrl = `http://127.0.0.1:${registryServer.address().port}`;
 
 // ---- the tools, wired to the same store ------------------------------------------
-const settings = normalizeConfig({
+const settings = normalizeConfig({ allowLoopback: true,
 	fleetRoot,
 	registryUrl,
 	cacheDir: join(fleetRoot, '..', 'cache'),
@@ -243,6 +252,8 @@ const registered = await tools.mesh_register.execute({});
 eq('it reports registration', registered.state, 'registered');
 eq('and names itself', registered.name, 'lily');
 eq('THE STUB REGISTRY VERIFIED THE SIGNATURE', lastSignatureValid, true);
+ok('the register carried X-Mesh-Timestamp (epoch seconds)', /^\d{10}$/.test(lastReplayHeaders?.ts ?? ''), true);
+ok('and a 32-hex X-Mesh-Nonce', /^[0-9a-f]{32}$/.test(lastReplayHeaders?.nonce ?? ''), true);
 ok('the registry saw the row it expects', registryCalls.some((c) => c.method === 'POST' && c.url === '/register' && JSON.parse(c.body).name === 'lily'));
 eq('and the row carries my receive URL', JSON.parse(registryCalls.find((c) => c.url === '/register').body).url, receiveUrl);
 

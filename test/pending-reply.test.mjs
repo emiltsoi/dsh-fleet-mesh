@@ -180,7 +180,7 @@ mkdirSync(join(fleetRoot, 'unreachable'), { recursive: true });
 writeFileSync(join(fleetRoot, 'unreachable', 'identity.yaml'), identityFor('unreachable', `http://127.0.0.1:${deadPort}/mesh/receive`));
 
 const toolsLedger = join(root, 'linda-pending-replies.json');
-const settings = normalizeConfig({
+const settings = normalizeConfig({ allowLoopback: true,
 	fleetRoot,
 	refusalLog: join(root, 'refusals.log'),
 	deliveryLog: join(root, 'deliveries.log'),
@@ -312,7 +312,7 @@ console.log('\ninbound clears: ref match, reply=end, sender match; DSN and non-r
 		agents: { list: () => [agent], get: () => null },
 		on: () => () => {},
 	};
-	const hsettings = normalizeConfig({
+	const hsettings = normalizeConfig({ allowLoopback: true,
 		fleetRoot,
 		allow: ['192.168.0.0/23'],
 		refusalLog: join(root, 'h-refusals.log'),
