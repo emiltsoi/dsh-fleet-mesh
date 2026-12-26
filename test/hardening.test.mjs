@@ -11,6 +11,8 @@ import { generateKeyPairSync, sign, verify } from 'node:crypto';
 import { ReplayWindow } from '../lib/replay.mjs';
 import { aboutParts, isValidAbout, parseEnvelope, buildEnvelope } from '../lib/envelope.mjs';
 import { checkRegistryBaseUrl, createRegistry, canonicalJson, REGISTRY_REPLAY_DOMAIN } from '../lib/registry.mjs';
+import { deliverTo } from '../lib/outbound.mjs';
+import { isBlockedAddress, classifyAddress, resolveTargetUrl } from '../lib/target-policy.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -218,6 +220,48 @@ eq('an invalid nonce fails closed before the request', (await badNonce.register(
 const noSigner = createRegistry({ baseUrl: 'http://203.0.113.10:8646' });
 eq('refresh/document ops refuse with no signer rather than sending unsigned', (await noSigner.refresh('lily')).code, 'no-signer');
 eq('deregister refuses with no signer too', (await noSigner.deregister('lily')).code, 'no-signer');
+
+// ── findings 1 & 6: outbound SSRF policy, redirects, response caps ─────────────────────────
+group('outbound SSRF — strict by default; explicit allowLoopback opt-in (findings 1, 6)');
+const BLOCKED_BY_DEFAULT = ['127.0.0.1', '127.8.8.8', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.48', '169.254.169.254', '::1', 'fe80::1', 'fd00::1', '100.64.0.1', '198.18.0.1', '224.0.0.1', '240.0.0.1', '0.0.0.0', '::', '::ffff:127.0.0.1'];
+for (const ip of BLOCKED_BY_DEFAULT) eq(`blocked by default: ${ip}`, isBlockedAddress(ip), true);
+for (const ip of ['8.8.8.8', '1.1.1.1', '93.184.216.34', '2606:4700:4700::1111']) eq(`allowed by default: ${ip}`, isBlockedAddress(ip), false);
+eq('allowLoopback admits loopback / RFC1918 / link-local', [isBlockedAddress('127.0.0.1', { allowLoopback: true }), isBlockedAddress('192.168.1.48', { allowLoopback: true }), isBlockedAddress('169.254.169.254', { allowLoopback: true })], [false, false, false]);
+eq('…but never CGNAT / benchmark / multicast / reserved', [isBlockedAddress('100.64.0.1', { allowLoopback: true }), isBlockedAddress('224.0.0.1', { allowLoopback: true }), isBlockedAddress('240.0.0.1', { allowLoopback: true })], [true, true, true]);
+eq('IPv4-mapped IPv6 is unmapped before classification', classifyAddress('::ffff:7f00:1')?.family, 4);
+
+const noFetch = async () => {
+	throw new Error('fetch must not be called for a blocked target');
+};
+const req = { headers: {}, body: Buffer.from('') };
+const noSleep = async () => {};
+for (const u of ['http://127.0.0.1:9/mesh/receive', 'http://169.254.169.254/latest/meta-data/', 'http://10.0.0.1/', 'http://192.168.1.1/admin', 'http://[::1]:9/', 'http://[fe80::1]/', 'http://0.0.0.0/']) {
+	const r = await deliverTo({ url: u, request: req, fetchImpl: noFetch, sleep: noSleep });
+	eq(`deliverTo refuses ${u}`, r.code, 'loopback-blocked');
+}
+const detail = (await deliverTo({ url: 'http://127.0.0.1:9/', request: req, fetchImpl: noFetch, sleep: noSleep })).detail ?? '';
+ok('refusal detail names the admitting knob (allowLoopback)', /allowLoopback/.test(detail));
+eq('a non-http(s) scheme is refused', (await deliverTo({ url: 'file:///etc/passwd', request: req, fetchImpl: noFetch, sleep: noSleep })).code, 'invalid-target');
+eq('allowLoopback:true permits a loopback target', (await deliverTo({ url: 'http://127.0.0.1:9/', request: req, allowLoopback: true, fetchImpl: async () => new Response('{"status":"ok"}', { status: 200 }), sleep: noSleep })).ok, true);
+
+let looked = null;
+const publicLookup = async (host, opts) => ((looked = { host, opts }), [{ address: '93.184.216.34', family: 4 }]);
+const resolved = await resolveTargetUrl('http://example.test/mesh/receive', { lookup: publicLookup });
+eq('a hostname resolving to a public IP is allowed', resolved.addresses, ['93.184.216.34']);
+ok('DNS is asked for ALL addresses (verbatim)', looked?.opts?.all === true && looked?.opts?.verbatim === true);
+const mixedLookup = async () => [
+	{ address: '8.8.8.8', family: 4 },
+	{ address: '10.0.0.7', family: 4 },
+];
+eq('a hostname with ANY private address is refused by default', (await deliverTo({ url: 'http://mixed.test/', request: req, lookup: mixedLookup, fetchImpl: noFetch, sleep: noSleep })).code, 'loopback-blocked');
+
+const redirectRes = await deliverTo({ url: 'http://8.8.8.8/', request: req, fetchImpl: async () => new Response('', { status: 302, headers: { location: 'http://127.0.0.1/' } }), sleep: noSleep });
+eq('a 3xx from a peer is refused, not followed', redirectRes.code, 'redirect-blocked');
+let seenOutboundInit = null;
+await deliverTo({ url: 'http://8.8.8.8/', request: req, fetchImpl: async (_u, init) => ((seenOutboundInit = init), new Response('{}', { status: 200 })), sleep: noSleep });
+eq('deliverTo asks fetch for redirect: manual', seenOutboundInit?.redirect, 'manual');
+const bigRes = await deliverTo({ url: 'http://8.8.8.8/', request: req, maxResponseBytes: 16, fetchImpl: async () => new Response('x'.repeat(100), { status: 200 }), sleep: noSleep });
+eq('a peer response over the cap is refused', bigRes.code, 'response-too-large');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

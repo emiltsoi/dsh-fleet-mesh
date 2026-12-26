@@ -162,7 +162,7 @@ await new Promise((resolve) => registryServer.listen(0, '127.0.0.1', resolve));
 const registryUrl = `http://127.0.0.1:${registryServer.address().port}`;
 
 // ---- the tools, wired to the same store ------------------------------------------
-const settings = normalizeConfig({
+const settings = normalizeConfig({ allowLoopback: true,
 	fleetRoot,
 	registryUrl,
 	cacheDir: join(fleetRoot, '..', 'cache'),

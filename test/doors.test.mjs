@@ -199,7 +199,7 @@ for (const name of Object.keys(modes)) {
 }
 
 const baseSettings = (extra) =>
-	normalizeConfig({
+	normalizeConfig({ allowLoopback: true,
 		fleetRoot,
 		refusalLog: join(root, 'refusals.log'),
 		deliveryLog: join(root, 'deliveries.log'),
@@ -354,7 +354,7 @@ console.log('\nAC13 — the delivered message shows the door beside the sender (
 		agents: { list: () => [agent], get: () => null },
 		on: (name, fn) => { hListeners.set(name, fn); return () => hListeners.delete(name); },
 	};
-	const hostSettings = normalizeConfig({
+	const hostSettings = normalizeConfig({ allowLoopback: true,
 		fleetRoot,
 		allow: ['192.168.0.0/23'],
 		refusalLog: join(root, 'h-refusals.log'),

@@ -73,21 +73,21 @@ group('outbound — delivery, retries and the deadline');
 const json = (status, body) => async () => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
 const noSleep = async () => {};
 
-eq('a 200 is a success', (await deliverTo({ url: 'http://x', request, fetchImpl: json(200, { status: 'ok' }), sleep: noSleep })).ok, true);
-eq('a 401 is unauthorized, and is not retried', (await deliverTo({ url: 'http://x', request, fetchImpl: json(401, { error: 'unauthorized' }), sleep: noSleep })).code, 'unauthorized');
-eq('a 403 carries the fleet’s own token', (await deliverTo({ url: 'http://x', request, fetchImpl: json(403, { error: 'loopback-blocked' }), sleep: noSleep })).code, 'loopback-blocked');
-eq('a 503 falls through to http-503', (await deliverTo({ url: 'http://x', request, fetchImpl: json(503, {}), sleep: noSleep })).code, 'http-503');
+eq('a 200 is a success', (await deliverTo({ url: 'http://8.8.8.8/', request, fetchImpl: json(200, { status: 'ok' }), sleep: noSleep })).ok, true);
+eq('a 401 is unauthorized, and is not retried', (await deliverTo({ url: 'http://8.8.8.8/', request, fetchImpl: json(401, { error: 'unauthorized' }), sleep: noSleep })).code, 'unauthorized');
+eq('a 403 carries the fleet’s own token', (await deliverTo({ url: 'http://8.8.8.8/', request, fetchImpl: json(403, { error: 'loopback-blocked' }), sleep: noSleep })).code, 'loopback-blocked');
+eq('a 503 falls through to http-503', (await deliverTo({ url: 'http://8.8.8.8/', request, fetchImpl: json(503, {}), sleep: noSleep })).code, 'http-503');
 
 let attempts = 0;
 const flaky = async () => {
 	attempts += 1;
 	throw new Error('ECONNREFUSED');
 };
-const failed = await deliverTo({ url: 'http://x', request, fetchImpl: flaky, sleep: noSleep });
+const failed = await deliverTo({ url: 'http://8.8.8.8/', request, fetchImpl: flaky, sleep: noSleep });
 eq('a dead peer is retried exactly the fleet’s three times', attempts, 3);
 eq('and the result is unreachable, never a silent success', failed.code, 'unreachable');
-eq('an exhausted budget refuses rather than swallowing', (await deliverTo({ url: 'http://x', request, fetchImpl: json(500, {}), sleep: noSleep, timeoutMs: 0 })).code, 'unreachable');
-eq('and says why', (await deliverTo({ url: 'http://x', request, fetchImpl: json(500, {}), sleep: noSleep, timeoutMs: 0 })).detail, 'delivery exceeded the total timeout budget');
+eq('an exhausted budget refuses rather than swallowing', (await deliverTo({ url: 'http://8.8.8.8/', request, fetchImpl: json(500, {}), sleep: noSleep, timeoutMs: 0 })).code, 'unreachable');
+eq('and says why', (await deliverTo({ url: 'http://8.8.8.8/', request, fetchImpl: json(500, {}), sleep: noSleep, timeoutMs: 0 })).detail, 'delivery exceeded the total timeout budget');
 
 // ------------------------------------------------------------------ peers ----
 group('peers — the identity store');

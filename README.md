@@ -96,6 +96,12 @@ Supply your own values as an id-targeted override in your profile's patch layer:
   config:
     host: '0.0.0.0'            # loopback-only by default
     port: 8760
+    allowLoopback: true        # WO-20261226-14 strict SSRF opt-in: admit loopback/RFC1918/
+                               # link-local outbound targets (LAN mesh needs it). Default false —
+                               # never auto-allowed; has nothing to do with TLS verification.
+    registryReplaySigning: domain  # PR #4 signed-mutation form (default; X-Mesh-Timestamp +
+                               # X-Mesh-Nonce + domain envelope). 'legacy' = old bare-payload
+                               # signature for a registry that has not taken PR #4.
     allow:                     # the real door, checked before anything else runs
       - 192.168.0.0/23
     durableRoute: '...'        # named in an "unreachable" reply, so a sender is told
@@ -190,11 +196,45 @@ restart. A spool held in plugin memory would not.
   reject every legitimate sender.
 - **Replay window** (300 s default) plus a per-process dedupe set, so a redelivered envelope can
   never fire a second turn. In-request retries make duplicates expected, not theoretical.
+- **Outbound target policy (SSRF, WO-20261226-14 / mesh-peer-registry PR #4 finding 1):** an
+  outbound peer URL is validated before any attempt. Literal loopback, RFC1918 private,
+  link-local (incl. `169.254.169.254`), IPv6 loopback/ULA/link-local and documentation ranges
+  are **refused by default** (`loopback-blocked`, detail names the knob) — there is no
+  auto-allow. Hostnames are DNS-resolved and **every** returned address is checked. The LAN
+  mesh opts in explicitly with `allowLoopback: true`. CGNAT, benchmark, multicast and reserved
+  ranges stay blocked even then. This knob is about *target admission only*: Node `fetch`
+  always verifies TLS and this port has no `CERT_NONE`/`verify_tls` coupling to disable.
+- **HTTP client hardening (finding 6):** redirects are never followed (`redirect: 'manual'`;
+  a 3xx is `redirect-blocked`), outbound webhook responses are capped at 64 KiB
+  (`response-too-large`), registry responses at 4 MiB, registry base URLs must be http(s) with
+  no embedded credentials, and URL path segments are percent-encoded.
+- **Registry replay protection + domain separation (finding 3):** `mesh_register`,
+  `mesh_deregister` and `mesh_refresh` sign the PR #4 envelope
+  `{_domain:'mesh-registry/v1', _method, _path, _ts, _nonce, payload}` and send
+  `X-Mesh-Timestamp` + `X-Mesh-Nonce` (32 hex; 1–128 printable ASCII); `deregister`/`refresh`
+  are now signed at all. `registryReplaySigning: 'domain'` is the default; `'legacy'` sends
+  the old bare-payload signature with no replay headers for a registry not yet on PR #4.
+- **Strict envelope validation (finding 7):** `about` is repo-relative — no `..`/empty
+  segments, backslash/UNC, `://`/scheme, control chars, `[`/`]`; empty token values, malformed
+  `thread`/`session`/`from_session` tokens are rejected (`parseEnvelope → null`); `buildEnvelope`
+  validates before emitting (throws) so a sender cannot build what the parser would refuse.
 - **Guards:** a per-turn injection cap, a wake budget, and a runaway breaker that stops two
   agents billing each other. The breaker is released by a real user message from the session's
   own event stream — **never by mesh traffic**, which must not be able to vouch for itself.
 - **Fail informatively, never swallow:** an undeliverable message returns `unreachable` and
   names the durable route, so a sender never acts on a lie.
+
+### Hardening parity — WO-20261226-14
+
+This release ports the applicable findings of `mesh-peer-registry` PR #4 (merge `04c9e73`,
+review 17 findings: 2 Critical, 4 High, 8 Medium, 3 Low) to the Node/Windows relay. The full
+finding-by-finding matrix — ported / partial / N/A-with-reason — is in
+[`docs/hardening-parity-20261226.md`](docs/hardening-parity-20261226.md). In short: strict
+outbound SSRF policy + no redirects + response caps, registry replay protection with domain
+separation, a monotonic bounded `ReplayWindow`, strict `about`/token/envelope validation, and a
+new adversarial suite (`test/hardening.test.mjs`, 119 assertions). This package has no registry
+server, SQLite store, thread ledger, outbound spool or identity vault, so findings whose
+counterpart does not exist here are marked N/A rather than silently dropped.
 
 ## Delivery receipts — `receipt/1`
 
@@ -482,10 +522,11 @@ node test/health-preset.test.mjs    # health effective-preset reporting
 node test/doors.test.mjs            # sessions/1: door check, main, from_session, mesh_sessions peek
 node test/coalesce.test.mjs         # inbound coalescing: batching, pins, retry/lost, durability
 node test/pending-reply.test.mjs    # pending_reply: ledger, pre-send view, inbound clears
+node test/hardening.test.mjs         # WO-20261226-14: SSRF policy, replay/domain signing, about strictness, caps
 ```
 
-`npm test` runs all nineteen suites (1,139 assertions; 797 existing + 102 doors + 156 coalesce +
-84 pending-reply). CI runs the same suites on Node 22 and 24.
+`npm test` runs all twenty suites (1,260 assertions; 1,141 previous + 119 hardening). CI runs
+the same suites on Node 22 and 24.
 
 The round trip is the one that makes the halves one thing: it stands up the real receive
 handler on a loopback port, a real identity store in a temp directory, and a stub registry that
